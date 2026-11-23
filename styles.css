@@ -157,6 +157,36 @@ main {
   text-decoration: underline wavy var(--err);
   text-underline-offset: 4px;
 }
+/* Requirement 14: Displayed precision controls */
+.precision-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 6px;
+  color: var(--mute);
+  font-size: 12px;
+}
+.precision-bar label {
+  margin-right: auto;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.precision-bar select,
+.precision-bar input {
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--key);
+  color: var(--ink);
+  font-size: 12px;
+}
+.precision-bar input {
+  width: 56px;
+}
+.precision-bar input:disabled {
+  opacity: 0.5;
+}
 .keys {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

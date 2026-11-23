@@ -62,6 +62,25 @@
       <div id="out" aria-live="polite">0</div>
       <div id="msg" aria-live="polite"></div>
 
+      <!-- Requirement 14: Displayed precision controls -->
+      <div id="precisionBar" class="precision-bar">
+        <label for="precisionMode">Display precision</label>
+        <select id="precisionMode" aria-label="Display precision mode">
+          <option value="auto">Full value</option>
+          <option value="decimal">Decimal places</option>
+          <option value="sigfig">Significant figures</option>
+        </select>
+        <input
+          id="precisionValue"
+          type="number"
+          min="0"
+          max="15"
+          step="1"
+          value="6"
+          aria-label="Number of decimal places or significant figures"
+        />
+      </div>
+
       <!-- Requirement 09: Financial calculations -->
       <div id="financialPanel" hidden>
         <label for="financialType">Select Calculation:</label>

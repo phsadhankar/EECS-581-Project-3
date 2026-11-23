@@ -126,7 +126,7 @@
     }
 
     div(other, precision = 40) {
-      if (other.isZero()) throw new Error('Division by zero');
+      if (other.isZero()) throw new Error('Division by zero: the divisor must not be 0');
       if (this.isZero()) return new Decimal(0n);
 
       let sign = (this.m < 0n !== other.m < 0n) ? -1n : 1n;
@@ -312,7 +312,7 @@
           }
 
           if (!isOp(peek(), ')')) {
-            throw new PErr(peek().pos, peek().len, `Missing ")" for the "(" at column ${open.pos + 1}`);
+            throw new PErr(peek().pos, peek().len, `Missing ")" to close the function's "(" at column ${open.pos + 1}. Add ")" where the argument list ends`);
           }
           next();
 
@@ -342,14 +342,14 @@
           }
         }
         if (!isOp(peek(), ']')) {
-          throw new PErr(peek().pos, peek().len, `Missing "]" for the "[" at column ${x.pos + 1}`);
+          throw new PErr(peek().pos, peek().len, `Missing "]" to close the "[" at column ${x.pos + 1}. Add "]" to finish this dataset`);
         }
         next();
         return { t: 'list', items, pos: x.pos };
       }
       if (isOp(x, '(')) {
         const a = expr();
-        if (!isOp(peek(), ')')) throw new PErr(peek().pos, peek().len, `Missing ")" for the "(" at column ${x.pos + 1}`);
+        if (!isOp(peek(), ')')) throw new PErr(peek().pos, peek().len, `Missing ")" to close the "(" at column ${x.pos + 1}. Add ")" to finish this group`);
         next(); return a;
       }
       if (x.k === 'eof') throw new PErr(x.pos, 1, 'The expression ends early. Add a number, function or "("');
@@ -379,7 +379,7 @@
       case 'bin': {
         const a = evaluate(n.l, deg), b = evaluate(n.r, deg);
         if (n.op === '+') return a.add(b); if (n.op === '-') return a.sub(b); if (n.op === '*') return a.mul(b);
-        if (n.op === '/') { if (b.isZero()) bad(n, 'Division by zero'); return a.div(b); }
+        if (n.op === '/') { if (b.isZero()) bad(n, 'Division by zero: the divisor must not be 0'); return a.div(b); }
         try { return a.pow(b); } catch (e) { bad(n, e.message); }
         break;
       }
@@ -847,7 +847,11 @@
       const v = evaluate(parse(src, ans), deg);
       return { ok: true, value: v.toString(), display: v.display, note: v.note };
     }
-    catch (e) { if (e instanceof PErr) return { ok: false, err: e }; throw e; }
+    catch (e) {
+      if (e instanceof PErr) return { ok: false, err: e };
+      // Requirement 11: never let an invalid expression crash the interface.
+      return { ok: false, err: new PErr(0, 1, `Could not calculate: ${e && e.message ? e.message : 'invalid expression'}`) };
+    }
   }
   function openConverter() {
     converterPanel.hidden = false;
@@ -1156,6 +1160,10 @@ categorySelect.addEventListener('change', () => {
   const exp = $('expr'), out = $('out'), msg = $('msg'), angleBtn = $('angle');
   const modeSelect = $('modeSelect');
   const sciKeys = document.querySelector('.keys.sci');
+  // Requirement 14: Displayed precision controls
+  const precisionModeSelect = $('precisionMode');
+  const precisionInput = $('precisionValue');
+  let displayMode = 'auto', displayPrecision = 6;
   // Requirement 09: Financial calculation elements
   const financialPanel = $('financialPanel');
   const financialType = $('financialType');
@@ -1272,8 +1280,8 @@ categorySelect.addEventListener('change', () => {
       button.type = 'button';
       button.className = 'history-entry';
 
-      // Show the expression and its result.
-      button.textContent = item.expression + ' = ' + (item.display || item.result);
+      // Show the expression and its result (Requirement 14: current display precision).
+      button.textContent = item.expression + ' = ' + formatDisplay(String(item.result), item.display).replaceAll('-', '−');
 
       button.title = 'Recall this expression';
 
@@ -1387,15 +1395,38 @@ categorySelect.addEventListener('change', () => {
   
   if (matchMedia('(pointer:coarse)').matches) exp.inputMode = 'none';
 
+  // Requirement 14: format only the displayed text; the stored result keeps full precision.
+  function formatDisplay(value, display) {
+    if (display) return display;
+    if (displayMode === 'auto') return value;
+    const num = Number(value);
+    if (!Number.isFinite(num)) return value;
+    const places = Math.min(15, Math.max(displayMode === 'decimal' ? 0 : 1, displayPrecision));
+    const text = displayMode === 'decimal' ? num.toFixed(places) : num.toPrecision(places);
+    return /^-0(?:\.0+)?(?:e[+-]?\d+)?$/i.test(text) ? text.slice(1) : text;
+  }
+  // Requirement 11: show a corrective message with the offending span highlighted.
+  function showError(e, src) {
+    msg.className = 'err'; msg.replaceChildren();
+    msg.append(`${e.message} (column ${e.pos + 1})`);
+    const pre = document.createElement('pre'), u = document.createElement('u');
+    u.textContent = src.substr(e.pos, e.len) || ' ';
+    pre.append(src.slice(0, e.pos), u, src.slice(e.pos + e.len)); msg.append(pre);
+  }
   function preview() {
     msg.className = ''; msg.replaceChildren(); hideSteps();
     if (!exp.value.trim()) {
-      out.textContent = '0';
+      out.textContent = formatDisplay('0');
       out.classList.remove('stats-out');
       return;
     }
     const r = run(exp.value, deg, previousAnswer);
-    const displayStr = r.ok ? (r.display || r.value).replaceAll('-', '−') : '';
+    if (!r.ok) {
+      // Requirement 11: explain the problem and keep the last valid result visible.
+      showError(r.err, exp.value);
+      return;
+    }
+    const displayStr = formatDisplay(r.value, r.display).replaceAll('-', '−');
     out.textContent = displayStr;
     out.classList.toggle('stats-out', displayStr.includes('\n'));
   }
@@ -1405,20 +1436,33 @@ categorySelect.addEventListener('change', () => {
     const r = run(s, deg, previousAnswer);
     msg.replaceChildren();
     if (r.ok) {
-      const displayStr = (r.display || r.value).replaceAll('-', '−');
+      const displayStr = formatDisplay(r.value, r.display).replaceAll('-', '−');
       out.textContent = displayStr;
       out.classList.toggle('stats-out', displayStr.includes('\n'));
       msg.textContent = r.note || (s + ' ='); msg.className = '';
       last = r.value.replace(/^(-?[\d.]+)e([+-]?\d+)$/i, '($1×10^$2)'); fresh = true; showSteps(s); addHistory(s, r.value, r.display); previousAnswer = Decimal.fromString(r.value);
     } else {
-      out.textContent = '';
-      out.classList.remove('stats-out');
-      const e = r.err, pre = document.createElement('pre'), u = document.createElement('u');
-      msg.className = 'err'; msg.append(`${e.message} (column ${e.pos + 1})`);
-      u.textContent = s.substr(e.pos, e.len) || ' ';
-      pre.append(s.slice(0, e.pos), u, s.slice(e.pos + e.len)); msg.append(pre);
+      // Requirement 11: never overwrite the previous valid result without an explanation.
+      showError(r.err, s);
+      msg.append(' Previous result kept — fix the expression and press = again.');
     }
   }
+  // Requirement 14: re-render displayed results without changing the stored value.
+  function applyPrecision() {
+    displayMode = precisionModeSelect.value;
+    let places = parseInt(precisionInput.value, 10);
+    if (!Number.isFinite(places)) places = 6;
+    const min = displayMode === 'decimal' ? 0 : 1;
+    places = Math.min(15, Math.max(min, places));
+    displayPrecision = places;
+    precisionInput.min = String(min);
+    precisionInput.disabled = displayMode === 'auto';
+    renderHistory();
+    if (converterPanel.hidden && tolerancePanel.hidden && financialPanel.hidden) preview();
+  }
+  precisionModeSelect.addEventListener('change', applyPrecision);
+  precisionInput.addEventListener('input', applyPrecision);
+  precisionInput.disabled = displayMode === 'auto';
   function insert(t) {
     if (fresh) { exp.value = /^[+−×÷^]/.test(t) ? last : ''; exp.setSelectionRange(exp.value.length, exp.value.length); fresh = false; }
     exp.setRangeText(t, exp.selectionStart, exp.selectionEnd, 'end'); preview();
