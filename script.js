@@ -17,6 +17,9 @@
 
 (function () {
   'use strict';
+  // ========================================
+  // CALCULATOR CORE
+  // ========================================
   const $ = id => document.getElementById(id);
   class PErr extends Error { constructor(pos, len, msg) { super(msg); this.pos = pos; this.len = Math.max(1, len); } }
 
@@ -195,7 +198,7 @@
       return Number(this.toString());
     }
 
-    toString() {
+    toString(plain = false) {
       if (this.m === 0n) return '0';
 
       let sign = this.m < 0n ? '-' : '';
@@ -204,14 +207,14 @@
       let decPos = s.length + exp;
 
       if (exp >= 0) {
-        if (exp <= 20) return sign + s + '0'.repeat(exp);
+        if (plain || exp <= 20) return sign + s + '0'.repeat(exp);
         let frac = s.slice(1);
         return `${sign}${s[0]}${frac ? '.' + frac : ''}e+${s.length - 1 + exp}`;
       }
 
       if (decPos > 0) {
         return sign + s.slice(0, decPos) + '.' + s.slice(decPos);
-      } else if (decPos >= -15) {
+      } else if (plain || decPos >= -15) {
         return sign + '0.' + '0'.repeat(-decPos) + s;
       } else {
         let frac = s.slice(1);
@@ -220,7 +223,116 @@
     }
   }
 
-  const OPS = { '+': '+', '-': '-', '−': '-', '*': '*', '×': '*', '·': '*', '/': '/', '÷': '/', '^': '^', '(': '(', ')': ')', ',': ',', '[': '[', ']': ']' };
+  /* Matrix operations and limits */
+  const MATRIX_ENTRY_LIMIT = 2500;
+  const MATRIX_PRODUCT_LIMIT = 125000;
+  const MATRIX_SQUARE_LIMIT = 32;
+  const MATRIX_FUNCTIONS = new Set(['matrix', 'transpose', 'det', 'inverse']);
+  const SYMBOLIC_FUNCTIONS = new Set(['derivative', 'integral', 'solve']);
+
+  /* Matrix class to represent matrices and perform operations */
+  class Matrix {
+    constructor(rows) {
+      this.rows = rows;
+      this.height = rows.length;
+      this.width = rows[0].length;
+    }
+
+    /* Applies a function to each entry of the matrix and returns a new matrix */
+    map(fn) {
+      return new Matrix(this.rows.map((row, i) => row.map((value, j) => fn(value, i, j))));
+    }
+
+    transpose() {
+      return new Matrix(this.rows[0].map((_, j) => this.rows.map(row => row[j])));
+    }
+
+    toString() {
+      return `matrix([${this.rows.map(row => `[${row.map(value => value.toString(true)).join(',')}]`).join(',')}])`;
+    }
+  }
+
+  /* Performs matrix operations based on the operator and operands */
+  function matrixOperation(op, a, b, fail) {
+    const aMatrix = a instanceof Matrix, bMatrix = b instanceof Matrix;
+    if (op === '+' || op === '-') {
+      if (!aMatrix || !bMatrix || a.height !== b.height || a.width !== b.width) {
+        fail('Matrix addition and subtraction require two matrices with identical dimensions');
+      }
+      return a.map((value, i, j) => op === '+' ? value.add(b.rows[i][j]) : value.sub(b.rows[i][j]));
+    }
+    if (op !== '*') fail(`Operator "${op}" is unsupported for matrices`);
+    if (!aMatrix) return b.map(value => a.mul(value));
+    if (!bMatrix) return a.map(value => value.mul(b));
+    if (a.width !== b.height) {
+      fail('Matrix multiplication requires the left column count to match the right row count');
+    }
+    if (a.height * b.width > MATRIX_ENTRY_LIMIT || a.height * b.width * a.width > MATRIX_PRODUCT_LIMIT) {
+      fail('Matrix product is too large');
+    }
+    const columns = b.transpose().rows;
+    return new Matrix(a.rows.map(row => columns.map(column =>
+      row.reduce((sum, value, k) => sum.add(value.mul(column[k])), new Decimal(0n))
+    )));
+  }
+
+  /* Performs fraction-free Gaussian elimination to compute the determinant or inverse of a matrix */
+  function eliminateMatrix(matrix, inverse, fail) {
+    const size = matrix.height;
+    const operation = inverse ? 'inverse' : 'det';
+    if (size !== matrix.width) fail(`${operation} requires a square matrix`);
+    if (size > MATRIX_SQUARE_LIMIT) fail(`${operation} supports matrices up to ${MATRIX_SQUARE_LIMIT} × ${MATRIX_SQUARE_LIMIT}`);
+
+    // Scale the entries to integers so fraction-free elimination can detect exact zero pivots.
+    const scale = matrix.rows.flat().reduce((min, value) =>
+      !value.isZero() && (min === null || value.exp < min) ? value.exp : min, null) ?? 0n;
+    const rows = matrix.rows.map((row, i) => {
+      const values = row.map(value => {
+        if (value.isZero()) return 0n;
+        const shift = value.exp - scale;
+        if (shift + BigInt(String(value.m).length) > 512n) {
+          fail(`${operation} exceeds the matrix calculation precision limit`);
+        }
+        return value.m * 10n ** shift;
+      });
+      if (inverse) {
+        for (let j = 0; j < size; j++) values.push(i === j ? 1n : 0n);
+      }
+      return values;
+    });
+
+    /* Requirement 27: Implement fraction-free Gaussian elimination to compute the determinant or inverse of a matrix */
+    let previousPivot = 1n, sign = 1n;
+    for (let k = 0; k < size; k++) {
+      let pivotRow = k;
+      while (pivotRow < size && rows[pivotRow][k] === 0n) pivotRow++;
+      if (pivotRow === size) {
+        if (inverse) fail('Singular-matrix error; no inverse.');
+        return new Decimal(0n);
+      }
+      if (pivotRow !== k) {
+        [rows[k], rows[pivotRow]] = [rows[pivotRow], rows[k]];
+        sign = -sign;
+      }
+      const pivot = rows[k][k];
+      for (let i = inverse ? 0 : k + 1; i < size; i++) {
+        if (i === k) continue;
+        const factor = rows[i][k];
+        for (let j = inverse ? 0 : k + 1; j < rows[i].length; j++) {
+          if (j !== k) rows[i][j] = (pivot * rows[i][j] - factor * rows[k][j]) / previousPivot;
+        }
+        rows[i][k] = 0n;
+      }
+      previousPivot = pivot;
+    }
+    if (!inverse) return new Decimal(sign * previousPivot, scale * BigInt(size));
+    const denominator = new Decimal(previousPivot);
+    return new Matrix(rows.map(row => row.slice(size).map(value =>
+      new Decimal(value, -scale).div(denominator)
+    )));
+  }
+
+  const OPS = { '+': '+', '-': '-', '−': '-', '*': '*', '×': '*', '·': '*', '/': '/', '÷': '/', '^': '^', '(': '(', ')': ')', ',': ',', '[': '[', ']': ']', '=': '=' };
   const FUNCS = { sin: 1, cos: 1, tan: 1, asin: 1, acos: 1, atan: 1, sqrt: 1, ln: 1, log: 1, exp: 1, abs: 1, prime: 1, fact: 1, gcd: 2, lcm: 2, pinc: 2, pdec: 2, pdiff: 2, mean: 1, medn: 1, mode: 1, stdev: 1, var: 1, stats: 1 };
   const CONSTS = {
     pi: Decimal.fromString('3.14159265358979323846264338327950288419716939937510'),
@@ -234,6 +346,11 @@
       const c = s[i], rest = s.slice(i);
       if (/\s/.test(c)) { i++; continue; }
       if ((m = /^(\d+\.?\d*|\.\d+)/.exec(rest))) { t.push({ k: 'num', v: Decimal.fromString(m[1]), text: m[1], pos: i, len: m[1].length }); i += m[1].length; continue; }
+      if ((m = /^d\s*\/\s*d([a-z]?)(?=\s*\()/i.exec(rest))) {
+        t.push({ k: 'id', v: 'derivative', variable: m[1].toLowerCase(), text: m[0], pos: i, len: m[0].length });
+        i += m[0].length;
+        continue;
+      }
       if (c === 'π') { t.push({ k: 'id', v: 'π', text: c, pos: i, len: 1 }); i++; continue; }
       if ((m = /^[A-Za-z_]+/.exec(rest))) { t.push({ k: 'id', v: m[0].toLowerCase(), text: m[0], pos: i, len: m[0].length }); i += m[0].length; continue; }
       if (c === '*' && s[i + 1] === '*') { t.push({ k: 'op', v: '^', text: '**', pos: i, len: 2 }); i += 2; continue; }
@@ -245,7 +362,8 @@
   }
 
   function parse(src, ans) {
-    const T = tokenize(src); let i = 0;
+    const T = tokenize(src); let i = 0, usesMatrix = false;
+    let usesSymbolic = false, symbolicDepth = 0;
     const peek = () => T[i], next = () => T[i++];
     const isOp = (x, ...v) => x.k === 'op' && v.includes(x.v);
     const startsAtom = x => x.k === 'num' || x.k === 'id' || isOp(x, '(', '[');
@@ -274,7 +392,7 @@
     }
     function atom() {
       const x = next();
-      if (x.k === 'num') return { t: 'num', v: x.v };
+      if (x.k === 'num') return { t: 'num', v: x.v, raw: x.text };
       if (x.k === 'id') {
         // Requirement 03: Allow the user to type Ans
         if ( x.v === 'ans' )
@@ -285,27 +403,60 @@
                 throw new PErr( x.pos, x.len, 'No previous answer is available' );
               }
 
-            // Use the previous answer as a number
+            if (ans instanceof Matrix) {
+              usesMatrix = true;
+              return { t: 'matrixValue', v: ans };
+            }
             return { t: 'num', v: ans };
           }
-        if (x.v in CONSTS) return { t: 'num', v: CONSTS[x.v], s: x.v === 'e' ? 'e' : 'π' };
+        if (Object.hasOwn(CONSTS, x.v)) return { t: 'num', v: CONSTS[x.v], s: x.v === 'e' ? 'e' : 'π' };
         if (functionRegistry.has(x.v)) {
+          /* Requirement 27: Matrix functions */
+          if (MATRIX_FUNCTIONS.has(x.v)) usesMatrix = true;
           if (!isOp(peek(), '(')) {
             throw new PErr(x.pos, x.len, `"${x.text}" needs parentheses, for example ${x.text}(1)`);
           }
           const open = next();
           const args = [];
+          const symbolic = SYMBOLIC_FUNCTIONS.has(x.v);
+          if (symbolic) {
+            usesSymbolic = true;
+            symbolicDepth++;
+            if (x.variable === '' || (x.variable && Object.hasOwn(CONSTS, x.variable))) {
+              throw new PErr(x.pos, x.len, 'Specify a variable, for example x');
+            }
+          }
+          const missingArg = token => {
+            let message = x.v === 'integral' && args.length >= 2
+              ? 'Definite integral requires both lower and upper bounds'
+              : 'Missing argument near ","';
+            if (args.length === 1 && !x.variable) message = 'Specify a variable, for example x';
+            if (x.v === 'solve' && !args.length) message = 'Enter an equation, for example 2x + 3 = 11';
+            throw new PErr(token.pos, token.len, message);
+          };
 
           // Parse comma-separated arguments inside the function call
           if (!isOp(peek(), ')')) {
             if (isOp(peek(), ',')) {
-              throw new PErr(peek().pos, peek().len, 'Malformed dataset: missing value before ","');
+              if (symbolic) missingArg(peek());
+              throw new PErr(peek().pos, peek().len, 'Missing argument before ","');
             }
-            args.push(expr());
+            const first = expr();
+            if (x.v === 'solve') {
+              const equal = peek();
+              if (!isOp(equal, '=')) throw new PErr(equal.pos, equal.len, 'Enter an equation with one "=" sign');
+              next();
+              const right = expr();
+              if (isOp(peek(), '=')) throw new PErr(peek().pos, peek().len, 'Enter an equation with one "=" sign');
+              args.push({ t: 'equation', l: first, r: right });
+            } else {
+              args.push(first);
+            }
             while (isOp(peek(), ',')) {
               const comma = next();
               if (isOp(peek(), ')') || isOp(peek(), ',')) {
-                throw new PErr(comma.pos, comma.len, 'Malformed dataset: missing value after ","');
+                if (symbolic) missingArg(comma);
+                throw new PErr(comma.pos, comma.len, 'Missing argument after ","');
               }
               args.push(expr());
             }
@@ -315,6 +466,11 @@
             throw new PErr(peek().pos, peek().len, `Missing ")" to close the function's "(" at column ${open.pos + 1}. Add ")" where the argument list ends`);
           }
           next();
+          if (symbolic) symbolicDepth--;
+          if (x.variable) {
+            if (args.length !== 1) throw new PErr(x.pos, x.len, 'Derivative requires one expression inside parentheses');
+            args.push({ t: 'var', name: x.variable, pos: x.pos });
+          }
 
           return {
             t: 'call',
@@ -324,19 +480,21 @@
             pos: x.pos
           };
         }
+        if (symbolicDepth && /^[a-z]$/.test(x.v)) return { t: 'var', name: x.v, pos: x.pos };
+        if (symbolicDepth && isOp(peek(), '(')) throw new PErr(x.pos, x.len, `Unsupported function "${x.text}"`);
         throw new PErr(x.pos, x.len, `Unknown name "${x.text}"`);
       }
       if (isOp(x, '[')) {
         const items = [];
         if (!isOp(peek(), ']')) {
           if (isOp(peek(), ',')) {
-            throw new PErr(peek().pos, peek().len, 'Malformed dataset: missing value before ","');
+            throw new PErr(peek().pos, peek().len, 'Missing value before "," in brackets');
           }
           items.push(expr());
           while (isOp(peek(), ',')) {
             const comma = next();
             if (isOp(peek(), ']') || isOp(peek(), ',')) {
-              throw new PErr(comma.pos, comma.len, 'Malformed dataset: missing value after ","');
+              throw new PErr(comma.pos, comma.len, 'Missing value after "," in brackets');
             }
             items.push(expr());
           }
@@ -365,25 +523,90 @@
           : `Unexpected "${x.text}"`;
       throw new PErr(x.pos, x.len, errMsg);
     }
+    ast.usesMatrix = usesMatrix;
+    ast.usesSymbolic = usesSymbolic;
     return ast;
   }
 
-  function evaluate(n, deg) {
+  function evaluate(n, deg, allowSymbolic = false) {
     const toR = x => deg ? x * Math.PI / 180 : x, fromR = x => deg ? x * 180 / Math.PI : x;
     const snap = x => Math.abs(x) < 1e-12 ? 0 : x;
     const bad = (n, msg) => { throw new PErr(n.pos, n.t === 'call' ? n.f.length : 1, msg); };
     switch (n.t) {
       case 'num': return n.v;
-      case 'neg': return evaluate(n.x, deg).neg();
+      case 'matrixValue': return n.v;
+      case 'neg': {
+        const value = evaluate(n.x, deg);
+        return value instanceof Matrix ? value.map(entry => entry.neg()) : value.neg();
+      }
       case 'list': bad(n, 'Datasets "[...]" can only be used inside statistics functions');
       case 'bin': {
         const a = evaluate(n.l, deg), b = evaluate(n.r, deg);
+        if (a instanceof Matrix || b instanceof Matrix) {
+          return matrixOperation(n.op, a, b, message => bad(n, message));
+        }
         if (n.op === '+') return a.add(b); if (n.op === '-') return a.sub(b); if (n.op === '*') return a.mul(b);
         if (n.op === '/') { if (b.isZero()) bad(n, 'Division by zero: the divisor must not be 0'); return a.div(b); }
         try { return a.pow(b); } catch (e) { bad(n, e.message); }
         break;
       }
+      /* Requirement 27: Matrix functions and operations */
       case 'call': {
+        if (SYMBOLIC_FUNCTIONS.has(n.f)) {
+          try {
+            const result = calculatorSymbolic(n);
+            if (result.symbolic !== undefined) {
+              if (!allowSymbolic) bad(n, 'Symbolic results must be evaluated as standalone expressions');
+              return { symbolic: true, toString: () => result.symbolic };
+            }
+            if (result.numerator !== undefined) {
+              const answer = new Decimal(result.numerator).div(new Decimal(result.denominator));
+              answer.display = result.exact;
+              return answer;
+            }
+            const answer = Decimal.fromNumber(result.approximate);
+            answer.display = result.exact ?? `≈ ${answer.toString()}`;
+            return answer;
+          } catch (error) {
+            if (error instanceof PErr) throw error;
+            bad(n, error.message);
+          }
+        }
+        const scalar = arg => {
+          const value = evaluate(arg, deg);
+          if (value instanceof Matrix) bad(n, `${n.f} requires scalar values`);
+          return value;
+        };
+        /* Requirement 27: Validate that the matrix function is called with a single matrix argument and perform the operation */
+        if (n.f === 'matrix') {
+          const list = n.args[0];
+          if (n.args.length !== 1 || list.t !== 'list' || !list.items.length) {
+            bad(n, 'matrix requires a nonempty list of rows, for example matrix([[1,2],[3,4]])');
+          }
+          const width = list.items[0].items?.length;
+          if (!width || list.items.some(row => row.t !== 'list' || row.items.length !== width)) {
+            bad(n, 'Matrix rows must be nonempty bracketed lists with the same number of columns');
+          }
+          if (list.items.length * width > MATRIX_ENTRY_LIMIT) {
+            bad(n, `Matrices can contain at most ${MATRIX_ENTRY_LIMIT} entries`);
+          }
+          /* Requirement 27: Validate that all matrix entries are scalar expressions and evaluate them */
+          return new Matrix(list.items.map(row => row.items.map(entry => {
+            if (entry.t === 'list') bad(entry, 'Matrix entries must be scalar expressions');
+            const value = evaluate(entry, deg);
+            if (value instanceof Matrix) bad(n, 'Matrix entries must be scalar expressions');
+            return value;
+          })));
+        }
+        /* Requirement 27: Validate that matrix functions are called with a single matrix argument and perform the operation */
+        if (MATRIX_FUNCTIONS.has(n.f)) {
+          if (n.args.length !== 1) bad(n, `${n.f} requires one matrix argument`);
+          const value = evaluate(n.a, deg);
+          if (!(value instanceof Matrix)) bad(n, `${n.f} requires a matrix argument`);
+          if (n.f === 'transpose') return value.transpose();
+          return eliminateMatrix(value, n.f === 'inverse', message => bad(n, message));
+        }
+
         // Helper to validate and extract BigInt integers for number theory functions
         const toInteger = (dec, funcName) => {
           if (dec.exp < 0n) {
@@ -413,7 +636,7 @@
             bad(n, 'prime requires 1 argument, for example prime(17)');
           }
 
-          const val = toInteger(evaluate(n.args[0], deg), 'prime');
+          const val = toInteger(scalar(n.args[0]), 'prime');
 
           if (val > 10000000000000n) {
             bad(n, 'Value is too large for prime check');
@@ -454,7 +677,7 @@
             bad(n, 'fact requires 1 argument, for example fact(60)');
           }
 
-          const val = toInteger(evaluate(n.args[0], deg), 'fact');
+          const val = toInteger(scalar(n.args[0]), 'fact');
 
           if (val <= 0n) {
             bad(n, 'fact requires a positive integer');
@@ -509,8 +732,8 @@
             bad(n, 'gcd requires 2 arguments, for example gcd(12, 18)');
           }
 
-          let a = toInteger(evaluate(n.args[0], deg), 'gcd');
-          let b = toInteger(evaluate(n.args[1], deg), 'gcd');
+          let a = toInteger(scalar(n.args[0]), 'gcd');
+          let b = toInteger(scalar(n.args[1]), 'gcd');
 
           a = a < 0n ? -a : a;
           b = b < 0n ? -b : b;
@@ -530,8 +753,8 @@
             bad(n, 'lcm requires 2 arguments, for example lcm(12, 18)');
           }
 
-          let a = toInteger(evaluate(n.args[0], deg), 'lcm');
-          let b = toInteger(evaluate(n.args[1], deg), 'lcm');
+          let a = toInteger(scalar(n.args[0]), 'lcm');
+          let b = toInteger(scalar(n.args[1]), 'lcm');
 
           if (a === 0n || b === 0n) {
             return new Decimal(0n);
@@ -559,8 +782,8 @@
             bad(n, 'pinc requires 2 arguments: pinc(from, to), for example pinc(80, 100)');
           }
 
-          const fromVal = evaluate(n.args[0], deg);
-          const toVal = evaluate(n.args[1], deg);
+          const fromVal = scalar(n.args[0]);
+          const toVal = scalar(n.args[1]);
 
           if (fromVal.isZero()) {
             bad(n, 'Starting value cannot be zero for percent increase');
@@ -584,8 +807,8 @@
             bad(n, 'pdec requires 2 arguments: pdec(from, to), for example pdec(100, 80)');
           }
 
-          const fromVal = evaluate(n.args[0], deg);
-          const toVal = evaluate(n.args[1], deg);
+          const fromVal = scalar(n.args[0]);
+          const toVal = scalar(n.args[1]);
 
           if (fromVal.isZero()) {
             bad(n, 'Starting value cannot be zero for percent decrease');
@@ -609,8 +832,8 @@
             bad(n, 'pdiff requires 2 arguments: pdiff(a, b), for example pdiff(80, 100)');
           }
 
-          const valA = evaluate(n.args[0], deg);
-          const valB = evaluate(n.args[1], deg);
+          const valA = scalar(n.args[0]);
+          const valB = scalar(n.args[1]);
 
           // Formula: |valB - valA| / ((valA + valB) / 2) * 100
           const difference = valB.sub(valA).abs();
@@ -650,7 +873,7 @@
               if (item.t === 'list') {
                 bad(item, `Pass a single dataset to ${funcName}, for example ${funcName}(1, 2, 3) or ${funcName}([1, 2, 3])`);
               }
-              values.push(evaluate(item, deg));
+              values.push(scalar(item));
             }
             return values;
           };
@@ -823,7 +1046,7 @@
         if (n.args.length !== 1) {
           bad(n, `${n.f} requires 1 argument`);
         }
-        const a = evaluate(n.a, deg);
+        const a = scalar(n.a);
         if (n.f === 'abs') return a.abs();
         if (n.f === 'sqrt') { if (a.isNegative()) bad(n, 'sqrt needs a value of 0 or more'); return a.sqrt(); }
         const v = a.toNumber();
@@ -842,13 +1065,411 @@
       }
     }
   }
-  function run(src, deg, ans) {
-    try {
-      const v = evaluate(parse(src, ans), deg);
-      return { ok: true, value: v.toString(), display: v.display, note: v.note };
+
+  // ========================================
+  // SYMBOLIC MATH (NERDAMER)
+  // ========================================
+  /* Shared adapter for Nerdamer 1.1.13's browser calculus and equation solver. */
+  const calculatorSymbolic = (() => {
+    const functions = new Map([
+      ['sin', 'sin'], ['cos', 'cos'], ['tan', 'tan'],
+      ['ln', 'log'], ['log', 'log'], ['abs', 'abs'], ['sqrt', 'sqrt']
+    ]);
+    const engineVariable = 'x';
+    const rationalPattern = /^(-?\d+)(?:\/(\d+))?$/;
+    const fail = message => { throw new Error(message); };
+    const text = result => result.text('fractions');
+    const numeric = result => {
+      if (result.variables().length || result.isImaginary()) return NaN;
+      const fraction = rationalPattern.exec(text(result));
+      if (fraction) {
+        const n = Number(fraction[1]), d = Number(fraction[2] ?? 1);
+        if (Number.isFinite(n) && Number.isFinite(d)) return n / d;
+      }
+      return Number(result.evaluate().text('decimals'));
+    };
+
+    function display(value, variable = engineVariable) {
+      return value.replace(/\bx\b/g, variable).replace(/\bpi\b/g, 'π').replace(/\blog\(/g, 'ln(')
+        .replace(/(?<![\w.])(\d+)\*([a-z])(?![a-z_(])/g, '$1$2')
+        .replace(/\+(-)/g, '$1').replace(/\+(?=.)/g, ' + ').replace(/(?<=[\w)])-(?=[\w(])/g, ' - ');
     }
-    catch (e) {
+
+    function compile(ast, variable, algebra = false) {
+      let budget = 180;
+      function read(node) {
+        if (--budget < 0) fail('Expression is too complex for symbolic calculation');
+        if (node.t === 'num') {
+          if (node.s && algebra) fail('Solve supports rational coefficients');
+          const source = node.s === 'π' ? 'pi' : node.s ?? node.raw ?? node.v.toString(true);
+          if (source.length > 256) fail('Number is too large for symbolic calculation');
+          return source;
+        }
+        if (node.t === 'var') {
+          if (node.name !== variable) {
+            fail(algebra ? 'Unsupported additional unknown "' + node.name + '"' :
+              'Missing value for variable "' + node.name + '"');
+          }
+          return engineVariable;
+        }
+        if (node.t === 'neg') return '(-(' + read(node.x) + '))';
+        if (node.t === 'bin') {
+          const left = read(node.l), right = read(node.r);
+          if (!algebra && node.op === '/' && text(nerdamer(right)) === '0') fail('Division by zero');
+          if (!algebra && node.op === '^' && Math.abs(numeric(nerdamer(right))) > 1000) {
+            fail('Exponent is too large for symbolic calculation');
+          }
+          return '(' + left + node.op + right + ')';
+        }
+        if (node.t === 'call' && !algebra && functions.has(node.f) && node.args.length === 1) {
+          const call = functions.get(node.f) + '(' + read(node.a) + ')';
+          // Nerdamer 1.1.13 differentiates log(u, 10) as though it were a natural log.
+          return node.f === 'log' ? '(' + call + '/log(10))' : call;
+        }
+        fail('Unsupported ' + (algebra ? 'equation' : 'calculus') + ' expression' + (node.f ? ': ' + node.f : ''));
+      }
+      return read(ast);
+    }
+
+    // Check the original AST so cancellation in the symbolic engine cannot hide poles.
+    function range(node, lo, hi, checkPhase = false) {
+      let limits;
+      if (node.t === 'num') {
+        const n = node.s === 'π' ? Math.PI : node.s === 'e' ? Math.E : Number(node.raw ?? node.v.toString());
+        limits = [n, n];
+      } else if (node.t === 'var') {
+        limits = [lo, hi];
+      } else if (node.t === 'neg') {
+        const [a, b] = range(node.x, lo, hi, checkPhase);
+        limits = [-b, -a];
+      } else if (node.t === 'call') {
+        const [a, b] = range(node.a, lo, hi, checkPhase);
+        const crosses = (offset, period) => Math.ceil((a - offset - 1e-14) / period) <= (b - offset + 1e-14) / period;
+        if (/^(sin|cos|tan)$/.test(node.f) && checkPhase && b - a > Math.PI / 2) throw new RangeError();
+        if (node.f === 'tan') {
+          if (crosses(Math.PI / 2, Math.PI)) throw new RangeError();
+          limits = [Math.tan(a), Math.tan(b)];
+        } else if (node.f === 'sin' || node.f === 'cos') {
+          const peak = node.f === 'sin' ? Math.PI / 2 : 0, period = 2 * Math.PI;
+          const left = Math[node.f](a), right = Math[node.f](b);
+          limits = [crosses(peak + Math.PI, period) ? -1 : Math.min(left, right),
+            crosses(peak, period) ? 1 : Math.max(left, right)];
+        } else if (node.f === 'abs') {
+          limits = [a <= 0 && b >= 0 ? 0 : Math.min(Math.abs(a), Math.abs(b)), Math.max(Math.abs(a), Math.abs(b))];
+        } else {
+          const logarithm = node.f === 'ln' || node.f === 'log';
+          if (logarithm ? a <= 0 : a < 0) throw new RangeError();
+          const fn = node.f === 'log' ? Math.log10 : logarithm ? Math.log : Math.sqrt;
+          limits = [fn(a), fn(b)];
+        }
+      } else {
+        const [a, b] = range(node.l, lo, hi, checkPhase);
+        const [c, d] = range(node.r, lo, hi, checkPhase);
+        if (node.op === '+') limits = [a + c, b + d];
+        if (node.op === '-') limits = [a - d, b - c];
+        if (node.op === '*' || node.op === '/') {
+          if (node.op === '/' && c <= 0 && d >= 0) throw new RangeError();
+          const corners = node.op === '*' ? [a * c, a * d, b * c, b * d] : [a / c, a / d, b / c, b / d];
+          limits = [Math.min(...corners), Math.max(...corners)];
+        }
+        if (node.op === '^') {
+          if ((a <= 0 && b >= 0 && c <= 0) || (a < 0 && (c !== d || !Number.isSafeInteger(c)))) throw new RangeError();
+          const corners = [a ** c, a ** d, b ** c, b ** d];
+          if (a <= 0 && b >= 0) corners.push(0);
+          if (a <= 1 && b >= 1) corners.push(1);
+          limits = [Math.min(...corners), Math.max(...corners)];
+        }
+      }
+      if (!limits?.every(Number.isFinite)) throw new RangeError();
+      return limits;
+    }
+
+    function checkedIntervals(ast, start, end, checkPhase) {
+      const intervals = [];
+      let budget = 4096;
+      function check(a, b, depth) {
+        if (--budget < 0) fail('Integral could not be evaluated over these bounds');
+        try {
+          range(ast, a, a);
+          range(ast, b, b);
+        } catch {
+          fail('Integrand is undefined or outside the numerical range over these bounds');
+        }
+        try {
+          range(ast, a, b, checkPhase);
+        } catch {
+          const middle = a + (b - a) / 2;
+          if (!depth || middle === a || middle === b) fail('Integrand is undefined or could not be verified over these bounds');
+          check(a, middle, depth - 1);
+          check(middle, b, depth - 1);
+          return;
+        }
+        intervals.push([a, b]);
+      }
+      check(Math.min(start, end), Math.max(start, end), 22);
+      return intervals;
+    }
+
+    function bound(ast) {
+      try {
+        const result = nerdamer(compile(ast));
+        const value = numeric(result);
+        if (!Number.isFinite(value)) throw new RangeError();
+        range(ast, 0, 0);
+        return { result, value };
+      } catch {
+        fail('Integration bounds must be finite, defined numbers without variables');
+      }
+    }
+
+    function checkExactEndpoint(ast, variable, at) {
+      const get = node => nerdamer(compile(node, variable)).sub(engineVariable, text(at));
+      function check(node) {
+        if (node.t === 'neg') check(node.x);
+        if (node.t === 'call') check(node.a);
+        if (node.t !== 'bin') return;
+        check(node.l);
+        check(node.r);
+        const singular = (node.op === '/' && text(get(node.r)) === '0') ||
+          (node.op === '^' && text(get(node.l)) === '0' && numeric(get(node.r)) < 0);
+        if (singular) fail('Integrand is undefined at an integration bound');
+      }
+      check(ast);
+    }
+
+    function exactResult(result) {
+      const source = text(result);
+      const match = rationalPattern.exec(source);
+      if (!match) {
+        const value = numeric(result);
+        return Number.isFinite(value) ? { exact: display(source), approximate: value } : null;
+      }
+      const numerator = BigInt(match[1]), denominator = BigInt(match[2] ?? 1);
+      let remaining = denominator;
+      for (const factor of [2n, 5n]) {
+        while (remaining % factor === 0n) remaining /= factor;
+      }
+      const terminating = remaining === 1n;
+      // Keep the fraction if the decimal would exceed the calculator's display precision.
+      let decimal = '';
+      if (terminating) {
+        const magnitude = numerator < 0n ? -numerator : numerator;
+        let remainder = magnitude % denominator, digits = '';
+        while (remainder && digits.length < 40) {
+          remainder *= 10n;
+          digits += remainder / denominator;
+          remainder %= denominator;
+        }
+        if (!remainder) decimal = (numerator < 0n ? '-' : '') + magnitude / denominator + (digits ? '.' + digits : '');
+      }
+      return { exact: decimal || source, numerator, denominator };
+    }
+
+    function realLogarithms(source) {
+      const stack = [];
+      return source.replace(/\blog\(|[()]/g, token => {
+        if (token === ')') return stack.pop() ? '))' : ')';
+        const logarithm = token === 'log(';
+        stack.push(logarithm);
+        return logarithm ? 'log(abs(' : '(';
+      });
+    }
+
+    function calculus(name, args, variable) {
+      if (name === 'integral' && args.length === 3) fail('Definite integral requires both lower and upper bounds');
+      if (name === 'derivative' ? args.length !== 2 : ![2, 4].includes(args.length)) {
+        fail('Provide an expression, a variable, and both bounds for a definite integral');
+      }
+      const source = compile(args[0], variable);
+      const expression = nerdamer(source);
+      if (expression.isImaginary() || /\b(?:Infinity|NaN)\b/.test(text(expression))) fail('Undefined calculus expression');
+      if (name === 'derivative') {
+        const derivative = text(nerdamer.diff(source, engineVariable));
+        if (/\bdiff\(/.test(derivative)) fail('No supported symbolic derivative for this expression');
+        return { symbolic: display(derivative, variable) };
+      }
+      let lower, upper;
+      if (args.length === 4) {
+        lower = bound(args[2]);
+        upper = bound(args[3]);
+        checkExactEndpoint(args[0], variable, lower.result);
+        checkExactEndpoint(args[0], variable, upper.result);
+        checkedIntervals(args[0], lower.value, upper.value, false);
+        if (lower.value === upper.value) {
+          if (text(nerdamer.expand('(' + text(upper.result) + ')-(' + text(lower.result) + ')')) !== '0') {
+            fail('Integration bounds are too close for numerical domain checking');
+          }
+          return exactResult(nerdamer('0'));
+        }
+      }
+      let primitive;
+      try { primitive = nerdamer.integrate(source, engineVariable); }
+      catch {
+        if (!lower) fail('No supported symbolic antiderivative for this expression');
+      }
+      const evaluated = primitive && !/\b(?:integrate|defint)\(/.test(text(primitive));
+      if (!lower) {
+        if (!evaluated || primitive.isImaginary()) fail('No supported symbolic antiderivative for this expression');
+        const shown = display(realLogarithms(text(primitive)), variable);
+        return { symbolic: shown + ' + C' };
+      }
+      if (evaluated) {
+        try {
+          const a = text(primitive.sub(engineVariable, text(lower.result)));
+          const b = text(primitive.sub(engineVariable, text(upper.result)));
+          const result = exactResult(nerdamer.expand('(' + b + ')-(' + a + ')'));
+          if (result) return result;
+        } catch {
+          // A real integrand can have a primitive that Nerdamer represents using complex logs.
+        }
+      }
+      // Supply a callback directly to Nerdamer's integrator. Its defint fallback compiles JavaScript.
+      const integrate = nerdamer.getCore().Math2.num_integrate;
+      const total = checkedIntervals(args[0], lower.value, upper.value, true).reduce((sum, [a, b]) =>
+        sum + integrate(x => range(args[0], x, x)[0], a, b), 0);
+      if (!Number.isFinite(total)) fail('Integral could not be evaluated over these bounds');
+      return { approximate: total * Math.sign(upper.value - lower.value) };
+    }
+
+
+    // ========================================
+    // EQUATION SOLVING
+    // ========================================
+    const expand = source => text(nerdamer.expand(source));
+    const product = (a, b) => '((' + a + ')*(' + b + '))';
+
+    function polynomialRoots(source) {
+      const polynomial = expand(source);
+      const coefficients = nerdamer('coeffs(' + polynomial + ',' + engineVariable + ')').symbol.elements.map(String);
+      if (coefficients.length > 3 || !coefficients.every(c => rationalPattern.test(c))) {
+        fail('Solve supports linear or quadratic equations with rational coefficients');
+      }
+      if (coefficients.length === 1) return { identity: coefficients[0] === '0', roots: [] };
+      let expected = 1, complex = false;
+      if (coefficients.length === 3) {
+        const [c, b, a] = coefficients;
+        const discriminant = expand('(' + b + ')^2-4*(' + a + ')*(' + c + ')');
+        complex = discriminant.startsWith('-');
+        expected = complex ? 0 : discriminant === '0' ? 1 : 2;
+      }
+      if (!expected) return { roots: [], complex };
+      const roots = [];
+      for (const candidate of nerdamer.solveEquations(polynomial, engineVariable)) {
+        const root = nerdamer(String(candidate));
+        if (!Number.isFinite(numeric(root))) continue;
+        if (roots.some(other => expand('(' + text(other) + ')-(' + text(root) + ')') === '0')) continue;
+        roots.push(root);
+      }
+      if (roots.length !== expected) fail('Could not determine all real solutions');
+      roots.sort((a, b) => numeric(a) - numeric(b));
+      return { roots };
+    }
+
+    // Clear polynomial denominators while recording every original exclusion.
+    function rationalEquation(equation, variable) {
+      const exclusions = new Set();
+      function polynomial(source, degree) {
+        if (degree > 16) fail('Equation is too complex to reduce to a linear or quadratic equation');
+        return { source, degree };
+      }
+      const multiply = (a, b) => polynomial(product(a.source, b.source), a.degree + b.degree);
+      const one = polynomial('1', 0);
+      function exclude(source) {
+        const value = expand(source);
+        if (value === '0') fail('Division by zero in equation');
+        if (!rationalPattern.test(value)) exclusions.add(value);
+      }
+      function read(node) {
+        if (node.t === 'num' || node.t === 'var') {
+          return [polynomial(compile(node, variable, true), node.t === 'var' ? 1 : 0), one];
+        }
+        if (node.t === 'neg') {
+          const [a, b] = read(node.x);
+          return [polynomial('-(' + a.source + ')', a.degree), b];
+        }
+        if (node.t !== 'bin') fail('Unsupported function or expression in equation' + (node.f ? ': ' + node.f : ''));
+        const [a, b] = read(node.l), [c, d] = read(node.r);
+        if (node.op === '/') exclude(c.source);
+        if (node.op === '^') {
+          const exponentText = expand('(' + c.source + ')/(' + d.source + ')');
+          if (!/^-?\d+$/.test(exponentText) || Math.abs(Number(exponentText)) > 8) {
+            fail('Solve supports only small integer powers of algebraic expressions');
+          }
+          const exponent = Number(exponentText), power = Math.abs(exponent);
+          if (exponent < 0) exclude(a.source);
+          const raise = value => polynomial('(' + value.source + ')^' + power, value.degree * power);
+          return exponent < 0 ? [raise(b), raise(a)] : [raise(a), raise(b)];
+        }
+        if (node.op === '*') return [multiply(a, c), multiply(b, d)];
+        if (node.op === '/') return [multiply(a, d), multiply(b, c)];
+        const first = multiply(a, d), second = multiply(c, b);
+        return [polynomial(first.source + node.op + second.source, Math.max(first.degree, second.degree)), multiply(b, d)];
+      }
+      // Check size, supported syntax and variables before clearing denominators.
+      const left = compile(equation.l, variable, true), right = compile(equation.r, variable, true);
+      const [a, b] = read(equation.l), [c, d] = read(equation.r);
+      return { polynomial: multiply(a, d).source + '-' + multiply(c, b).source, exclusions: [...exclusions], left, right };
+    }
+
+    function solve(equation, variable) {
+      if (equation?.t !== 'equation') fail('Enter an equation, for example 2x + 3 = 11');
+      const { polynomial, exclusions, left, right } = rationalEquation(equation, variable);
+      const result = polynomialRoots(polynomial);
+      const excluded = exclusions.flatMap(source => polynomialRoots(source).roots);
+      if (result.identity) {
+        const distinct = [...new Set(excluded.map(root => display(text(root))))];
+        if (!distinct.length) return 'All real values of ' + variable + ' satisfy this equation';
+        return 'All real values of ' + variable + ' except ' + distinct.join(', ') + ' satisfy this equation';
+      }
+      if (!result.roots.length) return result.complex ? 'No real solutions' : 'No solution';
+      const verified = [];
+      for (const root of result.roots) {
+        const rootText = text(root);
+        if (excluded.some(point => expand('(' + text(point) + ')-(' + rootText + ')') === '0')) continue;
+        for (const denominator of exclusions) {
+          if (expand(text(nerdamer(denominator).sub(engineVariable, rootText))) === '0') {
+            fail('Could not verify the domain of a candidate solution');
+          }
+        }
+        const a = nerdamer(left).sub(engineVariable, rootText), b = nerdamer(right).sub(engineVariable, rootText);
+        const av = numeric(a), bv = numeric(b);
+        const residual = expand('(' + text(a) + ')-(' + text(b) + ')');
+        if (!Number.isFinite(av) || !Number.isFinite(bv) ||
+            (residual !== '0' && Math.abs(av - bv) > 1e-10 * Math.max(1, Math.abs(av), Math.abs(bv)))) {
+          fail('Could not verify a candidate solution in the original equation');
+        }
+        verified.push(variable + ' = ' + display(rootText));
+      }
+      return verified.join(', ') || 'No solution';
+    }
+
+    return function calculate({ f, args }) {
+      if (typeof nerdamer !== 'function') fail('The symbolic math library could not be loaded');
+      if (f === 'solve' && !args.length) fail('Enter an equation, for example 2x + 3 = 11');
+      if (!args[1] || args[1].t !== 'var') fail('Specify a variable, for example x');
+      if (f === 'solve') {
+        if (args.length !== 2) fail('Solve requires one equation and one variable');
+        return { symbolic: solve(args[0], args[1].name) };
+      }
+      return calculus(f, args, args[1].name);
+    };
+  })();
+
+  // ========================================
+  // CALCULATION ENTRY POINT
+  // ========================================
+  function run(src, deg, ans) {
+    let ast;
+    try {
+      ast = parse(src, ans);
+      const answer = evaluate(ast, deg, true);
+      return { ok: true, answer, value: answer.toString(), display: answer.display, note: answer.note,
+        usesMatrix: ast.usesMatrix, usesSymbolic: ast.usesSymbolic };
+    } catch (e) {
       if (e instanceof PErr) return { ok: false, err: e };
+      if (ast?.usesMatrix && (e instanceof RangeError || e.message === 'Result is not finite')) {
+        return { ok: false, err: new PErr(ast.pos ?? 0, 1, 'Matrix calculation exceeds the numerical range') };
+      }
       // Requirement 11: never let an invalid expression crash the interface.
       return { ok: false, err: new PErr(0, 1, `Could not calculate: ${e && e.message ? e.message : 'invalid expression'}`) };
     }
@@ -943,8 +1564,17 @@
   }
   const stepsBox = $('steps'), stepList = $('stepList');
   function hideSteps() { stepsBox.hidden = true; stepsBox.open = false; stepList.replaceChildren(); }
-  function showSteps(src) {
+  function showSteps(src, usesMatrix) {
     hideSteps(); let st = [];
+    // Requirement 27: If the expression uses matrices, display a message indicating that step-by-step solutions are unavailable for matrix expressions
+    if (usesMatrix) {
+      const li = document.createElement('li');
+      li.textContent = 'Step-by-step solutions are unavailable for matrix expressions.';
+      stepList.append(li);
+      stepsBox.hidden = false;
+      stepsBox.open = true;
+      return;
+    }
     try { st = solve(src, deg, previousAnswer); } catch (e) { }
     if (!st.length) return;
     st.forEach((x, i) => {
@@ -964,6 +1594,7 @@
   const conversionControls = $('conversionControls');
   const fromUnit = $('fromUnit');
   const toUnit = $('toUnit');
+  const conversionValue = $('conversionValue');
 
   const conversionUnits = {
     length: {
@@ -1039,7 +1670,11 @@ function convertTemperature(value, from, to) {
 // Calculate and display the conversion result
 async function updateConversionResult() {
   const category = categorySelect.value;
-  const value = Number(exp.value);
+  const value = Number(conversionValue.value);
+  conversionValue.min = category === 'temperature' ? '' : '0';
+  if (category && category !== 'temperature' && conversionValue.value !== '' && value < 0) {
+    conversionValue.value = '0';
+  }
 
   // Make sure a category and valid number are selected
   if (!category) {
@@ -1048,7 +1683,7 @@ async function updateConversionResult() {
     return;
   }
 
-  if (exp.value.trim() === '' || !Number.isFinite(value)) {
+  if (conversionValue.value.trim() === '' || !Number.isFinite(value)) {
     out.textContent = '';
     msg.textContent = 'error';
     return;
@@ -1122,10 +1757,23 @@ try {
 // Update result whenever the user changes something
 fromUnit.addEventListener('change', updateConversionResult);
 toUnit.addEventListener('change', updateConversionResult);
+conversionValue.addEventListener('input', updateConversionResult);
+async function calculateConversionHistory() {
+  await updateConversionResult();
+  if (!categorySelect.value || conversionValue.value.trim() === '' || out.textContent.trim() === '') return;
+  const expression = `${conversionValue.value} ${fromUnit.value} to ${toUnit.value}`;
+  addHistory(expression, out.textContent, out.textContent);
+}
+$('conversionCalculate').addEventListener('click', calculateConversionHistory);
 
 // Update available units when category changes
 categorySelect.addEventListener('change', () => {
   const category = categorySelect.value;
+  if (category) {
+    const placeholderOption = categorySelect.querySelector('option[value=""]');
+    if (placeholderOption) placeholderOption.disabled = true;
+  }
+  conversionValue.min = category === 'temperature' ? '' : '0';
 
   fromUnit.innerHTML = '';
   toUnit.innerHTML = '';
@@ -1158,37 +1806,237 @@ categorySelect.addEventListener('change', () => {
 });
 
   const exp = $('expr'), out = $('out'), msg = $('msg'), angleBtn = $('angle');
+  const expressionField = exp.closest('.expression-field');
   const modeSelect = $('modeSelect');
   const sciKeys = document.querySelector('.keys.sci');
   // Requirement 14: Displayed precision controls
   const precisionModeSelect = $('precisionMode');
   const precisionInput = $('precisionValue');
   let displayMode = 'auto', displayPrecision = 6;
+  const basicKeys = $('basicKeys');
   // Requirement 09: Financial calculation elements
   const financialPanel = $('financialPanel');
   const financialType = $('financialType');
   const compoundInterestPanel = $('compoundInterestPanel');
   const loanPaymentPanel = $('loanPaymentPanel');
+  const fractionPanel = $('fractionPanel');
+  const programmerPanel = $('programmerPanel');
+  const complexPanel = $('complexPanel');
   let deg = false, fresh = false, last = '';
   let mode = 'basic';
+
+  const undoEdits = [], redoEdits = [];   // Requirement 12: Stores previous versions/undoes expressions.
+  const EDIT_LIMIT = 100;                 // Requirement 12: Maximum number of edits the calculator remembers.
+  let recordedExpression = exp.value;     // Requirement 12: Keeps track of the most recently recorded expression.
+
+  function updateEditButtons()
+  {
+    $( 'undoEdit' ).disabled = undoEdits.length === 0;
+    $( 'redoEdit' ).disabled = redoEdits.length === 0;
+  }
+
+  function recordExpressionEdit()
+  {
+    if ( exp.value === recordedExpression )
+      return;
+
+    undoEdits.push(recordedExpression);
+
+    if ( undoEdits.length > EDIT_LIMIT )
+      undoEdits.shift();
+    
+    recordedExpression = exp.value;
+    redoEdits.length = 0;
+    updateEditButtons();
+  }
+
+  function restoreExpression( value )
+  {
+    exp.value = value;
+    recordedExpression = value;
+    fresh = false;
+
+    exp.focus();
+    exp.setSelectionRange( value.length, value.length );
+    preview();
+    updateEditButtons();
+  }
+
+  function undoExpression()
+  {
+    if ( !undoEdits.length )
+      return;
+
+    redoEdits.push( recordedExpression );
+    restoreExpression( undoEdits.pop() );
+  }
+
+  function redoExpression()
+  {
+    if ( !redoEdits.length )
+      return;
+
+    undoEdits.push( recordedExpression );
+    restoreExpression( redoEdits.pop() );
+  }
+
+  $( 'undoEdit' ).addEventListener( 'click', undoExpression );
+  $( 'redoEdit' ).addEventListener( 'click', redoExpression );
+
+  const FAVORITES_KEY = 'calculator-favorites-v1';
+  let favorites = [];
+
+  try
+  {
+    const saved = JSON.parse( localStorage.getItem( FAVORITES_KEY ) || '[]' );
+    if ( Array.isArray( saved ) )
+      favorites = saved.filter( item => item && typeof item.name === 'string' 
+      && typeof item.expression === 'string' ).slice( 0, 100 );
+  }
+  catch (_) { favorites = []; }
+
+  function persistFavorites()
+  {
+    try 
+    {
+      localStorage.setItem( FAVORITES_KEY, JSON.stringify( favorites ) );
+      return true;
+    }
+    catch (_)
+    {
+      $( 'favoriteMessage' ).textContent = 'Browser storage unavailable; favorites may not persist.';
+      return false;
+    }
+  }
+
+  function renderFavorites()
+  {
+    const list = $( 'favoritesList' );
+    list.replaceChildren();
+    $( 'favoritesEmpty' ).hidden = favorites.length !== 0;
+
+    favorites.forEach( ( item, index ) => 
+      {
+        const li = document.createElement( 'li' );
+        li.className = 'favorite-entry';
+
+        const recall = document.createElement( 'button' );
+        recall.type = 'button';
+        recall.className = 'history-entry';
+        recall.textContent = item.name + ': ' + item.expression;
+        recall.title = 'Restore expression without calculating';
+
+        recall.addEventListener( 'click', () => 
+          {
+            if ( expressionField.hidden ) setMode( 'scientific' );
+            exp.value = item.expression;
+            recordExpressionEdit();
+            fresh = false;
+            preview();
+            exp.focus();
+            $( 'favoriteMessage' ).textContent = 'Restored ' + item.name;
+          } );
+
+      const remove = document.createElement( 'button' );
+      remove.type = 'button';
+      remove.className = 'favorite-remove';
+      remove.textContent = 'Delete';
+      remove.setAttribute( 'aria-label', 'Delete ' + item.name );
+
+      remove.addEventListener( 'click', () => 
+        {
+          favorites.splice( index, 1 );
+          persistFavorites();
+          renderFavorites();
+          $( 'favoriteMessage' ).textContent = 'Favorite deleted.';
+        } );
+
+      li.append(recall, remove);
+      list.append(li);
+    } );
+  }
+
+  $( 'saveFavorite' ).addEventListener( 'click', () => 
+    {
+      const name = $( 'favoriteName' ).value.trim();
+      const expression = exp.value.trim();
+
+      if ( !name || !expression )
+      {
+        $('favoriteMessage').textContent =
+          'Enter a name and an expression first.';
+        return;
+      }
+
+      if ( favorites.some( item => item.name.toLowerCase() === name.toLowerCase() ) )
+      {
+        $( 'favoriteMessage' ).textContent = 'That name is already used. Choose a different name.';
+        return;
+      }
+
+      if ( favorites.some( item => item.expression === expression ) )
+      {
+        $( 'favoriteMessage' ).textContent = 'That expression is already saved. No duplicate added.';
+        return;
+      }
+
+      if ( favorites.length >= 100 )
+      {
+        $( 'favoriteMessage' ).textContent = 'Maximum of 100 favorites reached.';
+        return;
+      }
+
+      favorites.push({ name, expression });
+      persistFavorites();
+      renderFavorites();
+
+      $( 'favoriteName' ).value = '';
+      $( 'favoriteMessage' ).textContent = 'Saved ' + name;
+    } );
+
+  renderFavorites();
+
 
   const modeNames = {
     basic: 'Basic calculation mode',
     scientific: 'Scientific calculation mode',
     financial: 'Financial calculation mode',
-    conversion: 'Conversion calculation mode'
+  conversion: 'Conversion calculation mode',
+  fraction: 'Fraction calculation mode',
+  programmer: 'Programmer calculation mode',
+  complex: 'Complex-number calculation mode'
   };
 
   function setMode(nextMode) {
     if (!modeNames[nextMode]) return;
     mode = nextMode;
     modeSelect.value = mode;
-    sciKeys.hidden = mode === 'basic';
-    // Show financial options only in Financial mode
+    sciKeys.hidden = mode !== 'scientific';
+    basicKeys.hidden = mode !== 'basic' && mode !== 'scientific';
+    expressionField.hidden = basicKeys.hidden;
+    converterPanel.hidden = mode !== 'conversion';
     financialPanel.hidden = mode !== 'financial';
-    // Hide the unit converter when switching modes
-    if (mode === 'financial') {
-      converterPanel.hidden = true;
+    tolerancePanel.hidden = true;
+    fractionPanel.hidden = mode !== 'fraction';
+    programmerPanel.hidden = mode !== 'programmer';
+    complexPanel.hidden = mode !== 'complex';
+    conversionControls.hidden = mode !== 'conversion' || !categorySelect.value;
+    const functionMenu = $('sideMenu');
+    if (functionMenu) functionMenu.classList.remove('open');
+    $('FuncToggle').setAttribute('aria-expanded', 'false');
+    hideSteps();
+    out.classList.remove('stats-out', 'fraction-out');
+    msg.className = '';
+    if (mode === 'conversion') {
+      updateConversionResult();
+    } else if (basicKeys.hidden) {
+      out.textContent = '0';
+      out.classList.remove('stats-out');
+      out.classList.remove('fraction-out');
+      msg.textContent = '';
+      msg.className = '';
+    } else {
+      preview();
     }
   }
 
@@ -1221,9 +2069,17 @@ categorySelect.addEventListener('change', () => {
           }
         }
 
-        if ( history.length > 0 )
+        const mostRecentValue = history.findLast(item => {
+          const result = String(item.result);
+          return !item.symbolic && (result.startsWith('matrix(') ||
+            /^[-+−]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(result));
+        });
+        if ( mostRecentValue )
         {
-          previousAnswer = Decimal.fromString( String( history[ history.length - 1 ].result ) );
+          const result = String(mostRecentValue.result);
+          previousAnswer = result.startsWith('matrix(')
+            ? evaluate(parse(result, null), false)
+            : Decimal.fromString(result);
         }
       }
     catch (e) 
@@ -1246,10 +2102,10 @@ categorySelect.addEventListener('change', () => {
   }
 
   // Add a completed calculation to history.
-  function addHistory( expression, result, display )
+  function addHistory( expression, result, display, symbolic )
   {
-    // Store the original expression and numeric result.
-    history.push( { expression: expression, result: result, display: display } );
+    // Store the original expression and reusable result text.
+    history.push( { expression: expression, result: result, display: display, symbolic: symbolic } );
 
     if ( history.length > 100 )
     {
@@ -1287,7 +2143,12 @@ categorySelect.addEventListener('change', () => {
 
       button.addEventListener( 'click', () => 
       {
+        if (expressionField.hidden) {
+          modeSelect.value = 'scientific';
+          modeSelect.dispatchEvent(new Event('change'));
+        }
         exp.value = item.expression;
+        recordExpressionEdit();
         fresh = false;
         preview();
         exp.focus();
@@ -1393,7 +2254,196 @@ categorySelect.addEventListener('change', () => {
   loadHistory();      // Requirement 03: Load the saved history when the calculator starts.
   renderHistory();    // Requirement 03: Display the loaded history.
   
+  // ========================================
+  // CALCULUS AND ALGEBRA INPUT PLACEHOLDERS
+  // ========================================
+  /* Render argument hints while keeping the native input as the source of truth. */
+  function attachExpressionHints(input, overlay) {
+    const preview = document.createElement('div');
+    preview.className = 'expression-preview';
+    overlay.append(preview);
+
+    const defaultInputMode = input.inputMode;
+    const slotsForIntegral = ['expr', 'var', 'Low BD', 'Up BD'];
+    let cachedValue, cachedSelection, calls = [], pieces = [], pointerAnchor = null;
+
+    function findCalls(value) {
+      const result = [];
+      const names = /(?<![a-z_])(integral|derivative|d\s*\/\s*d[a-z]|solve)\s*\(/gi;
+      for (const match of value.matchAll(names)) {
+        const name = match[1].toLowerCase();
+        const labels = name === 'integral' ? slotsForIntegral :
+          name === 'solve' ? ['equation', 'variable'] :
+          name === 'derivative' ? slotsForIntegral.slice(0, 2) : ['expression'];
+        const start = match.index + match[0].length;
+        const slots = [];
+        let from = start, depth = 0, end = start;
+        for (; end <= value.length; end++) {
+          const char = value[end];
+          if (end === value.length || (depth === 0 && (char === ',' || char === ')'))) {
+            const text = value.slice(from, end);
+            const trimStart = text.trimStart();
+            const left = end - trimStart.length, right = left + trimStart.trimEnd().length;
+            slots.push({ from, to: end, left, right, label: labels[slots.length] });
+            if (char !== ',') break;
+            from = end + 1;
+          } else if (char === '(' || char === '[') {
+            depth++;
+          } else if (char === ')' || char === ']') {
+            depth = Math.max(0, depth - 1);
+          }
+        }
+        if (slots.length <= labels.length) result.push({ start, end, slots });
+      }
+      return result;
+    }
+
+    function render() {
+      const { value, selectionStart, selectionEnd, selectionDirection } = input;
+      const focused = document.activeElement === input;
+      if (cachedValue !== value) {
+        cachedValue = value;
+        cachedSelection = null;
+        calls = findCalls(value);
+      }
+
+      const state = [focused, selectionStart, selectionEnd, selectionDirection].join('/');
+      if (state === cachedSelection) return;
+      cachedSelection = state;
+      if (defaultInputMode === 'none') input.inputMode = calls.length ? 'text' : defaultInputMode;
+
+      const ghosts = new Map();
+      for (const { slots } of calls) {
+        for (const slot of slots) {
+          if (slot.left === slot.right) ghosts.set(slot.left, slot.label);
+        }
+      }
+      overlay.hidden = !ghosts.size;
+      if (overlay.hidden) {
+        pieces = [];
+        preview.replaceChildren();
+        return;
+      }
+
+      const cursor = selectionDirection === 'backward' ? selectionStart : selectionEnd;
+      const marks = new Set([0, value.length, ...ghosts.keys()]);
+      if (focused) { marks.add(selectionStart); marks.add(selectionEnd); }
+      const ordered = [...marks].sort((a, b) => a - b);
+      const nodes = [];
+      let caret;
+      pieces = [];
+
+      function span(text, from, to, className) {
+        const node = document.createElement('span');
+        node.textContent = text;
+        if (className) node.className = className;
+        nodes.push(node);
+        pieces.push({ node, from, to });
+        return node;
+      }
+
+      for (let i = 0; i < ordered.length; i++) {
+        const from = ordered[i], to = ordered[i + 1];
+        if (focused && from === cursor) caret = span('', from, from, 'expression-caret');
+        if (ghosts.has(from)) span(ghosts.get(from), from, from, 'expression-ghost');
+        if (to !== undefined) {
+          const selected = focused && from >= selectionStart && to <= selectionEnd;
+          span(value.slice(from, to), from, to, selected ? 'expression-selection' : '');
+        }
+      }
+      preview.replaceChildren(...nodes);
+
+      if (caret) {
+        const x = caret.getBoundingClientRect().left;
+        const { left, right } = overlay.getBoundingClientRect();
+        // A long formula scrolls horizontally just enough to keep the editing position visible.
+        if (x < left) overlay.scrollLeft -= left - x;
+        if (x > right - 2) overlay.scrollLeft += x - right + 2;
+      } else if (!focused) {
+        overlay.scrollLeft = overlay.scrollWidth;
+      }
+    }
+
+    function offsetAt(x) {
+      for (const { node, from, to } of pieces) {
+        const rect = node.getBoundingClientRect();
+        if (x > rect.right) continue;
+        if (x <= rect.left || from === to) return from;
+        const range = document.createRange();
+        let low = 0, high = to - from;
+        const text = node.firstChild;
+        while (low < high) {
+          const middle = Math.floor((low + high) / 2);
+          range.setStart(text, middle);
+          range.setEnd(text, middle + 1);
+          const { left, right } = range.getBoundingClientRect();
+          if (x <= (left + right) / 2) high = middle;
+          else low = middle + 1;
+        }
+        return from + low;
+      }
+      return input.value.length;
+    }
+
+    function select(anchor, end) {
+      input.setSelectionRange(Math.min(anchor, end), Math.max(anchor, end), end < anchor ? 'backward' : 'forward');
+      render();
+    }
+
+    overlay.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      const end = offsetAt(event.clientX);
+      pointerAnchor = event.shiftKey && document.activeElement === input
+        ? (input.selectionDirection === 'backward' ? input.selectionEnd : input.selectionStart)
+        : end;
+      event.preventDefault();
+      input.focus();
+      select(pointerAnchor, end);
+      overlay.setPointerCapture(event.pointerId);
+    });
+    overlay.addEventListener('pointermove', event => {
+      if (pointerAnchor !== null && overlay.hasPointerCapture(event.pointerId)) {
+        select(pointerAnchor, offsetAt(event.clientX));
+      }
+    });
+    overlay.addEventListener('lostpointercapture', () => { pointerAnchor = null; });
+
+    input.addEventListener('keydown', event => {
+      if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+      render();
+      const from = input.selectionStart, to = input.selectionEnd;
+      for (let i = calls.length - 1; i >= 0; i--) {
+        const call = calls[i];
+        if (from < call.start || to > call.end) continue;
+        const current = call.slots.findIndex(slot => from >= slot.from && to <= slot.to);
+        if (current < 0) continue;
+        const next = call.slots[current + (event.shiftKey ? -1 : 1)];
+        if (!next) continue;
+        event.preventDefault();
+        select(next.left, next.right);
+        return;
+      }
+    });
+    for (const event of ['focus', 'blur', 'input', 'select', 'keyup', 'selectionchange']) {
+      input.addEventListener(event, render);
+    }
+    document.addEventListener('selectionchange', () => {
+      if (document.activeElement === input) render();
+    });
+
+    return render;
+  }
+
   if (matchMedia('(pointer:coarse)').matches) exp.inputMode = 'none';
+  const renderExpressionHints = attachExpressionHints(exp, $('expr-ghosts'));
+
+  function displayResult(result) {
+    const matrix = result.answer instanceof Matrix;
+    // Requirement 14: apply the chosen display precision to numeric results.
+    const display = matrix ? result.value : formatDisplay(result.value, result.display).replaceAll('-', '−');
+    out.textContent = display;
+    out.classList.toggle('stats-out', matrix || result.answer.symbolic === true || display.includes('\n'));
+  }
 
   // Requirement 14: format only the displayed text; the stored result keeps full precision.
   function formatDisplay(value, display) {
@@ -1414,21 +2464,19 @@ categorySelect.addEventListener('change', () => {
     pre.append(src.slice(0, e.pos), u, src.slice(e.pos + e.len)); msg.append(pre);
   }
   function preview() {
+    renderExpressionHints();
     msg.className = ''; msg.replaceChildren(); hideSteps();
     if (!exp.value.trim()) {
       out.textContent = formatDisplay('0');
-      out.classList.remove('stats-out');
+      out.className = '';
       return;
     }
     const r = run(exp.value, deg, previousAnswer);
-    if (!r.ok) {
+    if (r.ok) displayResult(r);
+    else {
       // Requirement 11: explain the problem and keep the last valid result visible.
       showError(r.err, exp.value);
-      return;
     }
-    const displayStr = formatDisplay(r.value, r.display).replaceAll('-', '−');
-    out.textContent = displayStr;
-    out.classList.toggle('stats-out', displayStr.includes('\n'));
   }
   function commit() {
     const s = exp.value; if (!s.trim()) return;
@@ -1436,11 +2484,13 @@ categorySelect.addEventListener('change', () => {
     const r = run(s, deg, previousAnswer);
     msg.replaceChildren();
     if (r.ok) {
-      const displayStr = formatDisplay(r.value, r.display).replaceAll('-', '−');
-      out.textContent = displayStr;
-      out.classList.toggle('stats-out', displayStr.includes('\n'));
+      displayResult(r);
       msg.textContent = r.note || (s + ' ='); msg.className = '';
-      last = r.value.replace(/^(-?[\d.]+)e([+-]?\d+)$/i, '($1×10^$2)'); fresh = true; showSteps(s); addHistory(s, r.value, r.display); previousAnswer = Decimal.fromString(r.value);
+      last = r.answer.symbolic ? '' : r.value.replace(/^(-?[\d.]+)e([+-]?\d+)$/i, '($1×10^$2)');
+      fresh = true;
+      if (!r.usesSymbolic) showSteps(s, r.usesMatrix);
+      addHistory(s, r.value, r.display, r.answer.symbolic);
+      if (!r.answer.symbolic) previousAnswer = r.answer;
     } else {
       // Requirement 11: never overwrite the previous valid result without an explanation.
       showError(r.err, s);
@@ -1458,19 +2508,24 @@ categorySelect.addEventListener('change', () => {
     precisionInput.min = String(min);
     precisionInput.disabled = displayMode === 'auto';
     renderHistory();
-    if (converterPanel.hidden && tolerancePanel.hidden && financialPanel.hidden) preview();
+    if (converterPanel.hidden && tolerancePanel.hidden && financialPanel.hidden &&
+        fractionPanel.hidden && programmerPanel.hidden && complexPanel.hidden) preview();
   }
   precisionModeSelect.addEventListener('change', applyPrecision);
   precisionInput.addEventListener('input', applyPrecision);
   precisionInput.disabled = displayMode === 'auto';
-  function insert(t) {
+  function insert(t, caretOffset = t.length) {
     if (fresh) { exp.value = /^[+−×÷^]/.test(t) ? last : ''; exp.setSelectionRange(exp.value.length, exp.value.length); fresh = false; }
-    exp.setRangeText(t, exp.selectionStart, exp.selectionEnd, 'end'); preview();
+    const caret = exp.selectionStart + caretOffset;
+    exp.setRangeText(t, exp.selectionStart, exp.selectionEnd, 'end');
+    exp.setSelectionRange(caret, caret);
+    recordExpressionEdit();
+    preview();
   }
   function back() {
     fresh = false;
     if (exp.selectionStart === exp.selectionEnd && exp.selectionStart > 0) exp.setSelectionRange(exp.selectionStart - 1, exp.selectionEnd);
-    exp.setRangeText('', exp.selectionStart, exp.selectionEnd, 'end'); preview();
+    exp.setRangeText('', exp.selectionStart, exp.selectionEnd, 'end'); recordExpressionEdit(); preview();
   }
   function setAngle() {
     deg = !deg; angleBtn.textContent = deg ? 'Deg' : 'Rad';
@@ -1482,7 +2537,9 @@ categorySelect.addEventListener('change', () => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.k) {
       if (!converterPanel.hidden) {
-        exp.value += b.dataset.k;
+        if (/^[0-9.]$/.test(b.dataset.k)) {
+          conversionValue.value += b.dataset.k;
+        }
         updateConversionResult();
       } else {
       insert(b.dataset.k);
@@ -1497,14 +2554,14 @@ categorySelect.addEventListener('change', () => {
     }
     else if (b.dataset.a === 'clear') {
       if (!converterPanel.hidden) {
-        exp.value = '';
+        conversionValue.value = '';
         out.textContent = '0';
         msg.textContent = '';
         categorySelect.value = '';
         conversionControls.hidden = true;
         closeUnitConverter();
       } else {
-        fresh = false; exp.value = ''; preview();
+        fresh = false; exp.value = ''; recordExpressionEdit(); preview();
       }
     }
     else if (b.dataset.a === 'back') back();
@@ -1512,18 +2569,41 @@ categorySelect.addEventListener('change', () => {
     else if (b.dataset.a === 'eq') commit();
   });
   exp.addEventListener('input', () => { 
+    recordExpressionEdit();
     fresh = false; 
     if (!converterPanel.hidden) {
       updateConversionResult();
     } else {
     preview();
   }});
-  exp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+  exp.addEventListener( 'keydown', e =>
+  { 
+    const mod = e.ctrlKey || e.metaKey;
+
+    if ( mod && e.key.toLowerCase() === 'z' )
+    {
+      e.preventDefault();
+      if ( e.shiftKey ) redoExpression();
+      else undoExpression();
+    }
+    else if ( mod && e.key.toLowerCase() === 'y' )
+    {
+      e.preventDefault();
+      redoExpression();
+    }
+    else if ( e.key === 'Enter' )
+    {
+      e.preventDefault();
+      commit();
+    }
+  } );
   modeSelect.addEventListener('change', () => { converterPanel.hidden = true; tolerancePanel.hidden = true; setMode(modeSelect.value)});
   // Requirement 09: Show the selected financial calculation
   financialType.addEventListener('change', () => {
     compoundInterestPanel.hidden = financialType.value !== 'compound';
     loanPaymentPanel.hidden = financialType.value !== 'loan';
+    const placeholder = financialType.querySelector('option[value=""]');
+    if (financialType.value && placeholder) placeholder.disabled = true;
 
     out.textContent = '0';
     msg.textContent = '';
@@ -1633,6 +2713,283 @@ categorySelect.addEventListener('change', () => {
   });
   setMode(mode);
 
+  function showModeMessage(text, error = false) {
+    msg.className = error ? 'err' : '';
+    msg.textContent = text;
+  }
+
+  function integerGcd(a, b) {
+    a = a < 0n ? -a : a;
+    b = b < 0n ? -b : b;
+    while (b !== 0n) [a, b] = [b, a % b];
+    return a || 1n;
+  }
+
+  function parseFraction(value) {
+    const text = value.trim();
+    if (!text) throw new Error('Enter a fraction or decimal');
+    if (/^[+-]?\d+\s*\/\s*[+-]?\d+$/.test(text)) {
+      const parts = text.split('/');
+      const denominator = BigInt(parts[1].trim());
+      if (denominator === 0n) throw new Error('A fraction denominator cannot be zero');
+      return { numerator: BigInt(parts[0].trim()), denominator };
+    }
+    if (/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(text)) {
+      const decimal = Decimal.fromString(text);
+      const denominator = decimal.exp < 0n ? 10n ** (-decimal.exp) : 1n;
+      return { numerator: decimal.m, denominator };
+    }
+    throw new Error('Use a fraction such as 1/2 or a decimal');
+  }
+
+  function reduceFraction(fraction) {
+    let numerator = fraction.numerator;
+    let denominator = fraction.denominator;
+    if (denominator < 0n) {
+      numerator = -numerator;
+      denominator = -denominator;
+    }
+    const divisor = integerGcd(numerator, denominator);
+    return { numerator: numerator / divisor, denominator: denominator / divisor };
+  }
+
+  function fractionText(fraction) {
+    const reduced = reduceFraction(fraction);
+    return reduced.denominator === 1n
+      ? reduced.numerator.toString()
+      : `${reduced.numerator}/${reduced.denominator}`;
+  }
+
+  function calculateFraction() {
+    try {
+      const a = parseFraction($('fractionA').value);
+      const b = parseFraction($('fractionB').value);
+      const operator = $('fractionOperator').value;
+      let result;
+      if (operator === '+') result = { numerator: a.numerator * b.denominator + b.numerator * a.denominator, denominator: a.denominator * b.denominator };
+      if (operator === '-') result = { numerator: a.numerator * b.denominator - b.numerator * a.denominator, denominator: a.denominator * b.denominator };
+      if (operator === '*') result = { numerator: a.numerator * b.numerator, denominator: a.denominator * b.denominator };
+      if (operator === '/') {
+        if (b.numerator === 0n) throw new Error('Cannot divide by a zero fraction');
+        result = { numerator: a.numerator * b.denominator, denominator: a.denominator * b.numerator };
+      }
+      const reduced = reduceFraction(result);
+      const decimal = Number(reduced.numerator) / Number(reduced.denominator);
+      const fractionResult = fractionText(reduced);
+      const decimalText = Number.isFinite(decimal) ? String(decimal) : 'out of range';
+      out.classList.remove('stats-out');
+      out.classList.add('fraction-out');
+      const primary = document.createElement('span');
+      primary.className = 'fraction-primary';
+      primary.textContent = fractionResult;
+      const secondary = document.createElement('span');
+      secondary.className = 'fraction-secondary';
+      secondary.textContent = decimalText;
+      out.replaceChildren(primary, secondary);
+      showModeMessage('');
+      addHistory(`${$('fractionA').value} ${operator} ${$('fractionB').value}`, fractionResult, fractionResult);
+    } catch (error) {
+      out.textContent = '';
+      showModeMessage(error.message, true);
+    }
+  }
+
+  function convertDecimalToFraction() {
+    try {
+      const fraction = parseFraction($('fractionA').value);
+      const reduced = reduceFraction(fraction);
+      out.textContent = fractionText(reduced);
+      out.className = '';
+      showModeMessage('');
+      addHistory($('fractionA').value, fractionText(reduced), fractionText(reduced));
+    } catch (error) {
+      out.textContent = '';
+      showModeMessage(error.message, true);
+    }
+  }
+
+  function updateFractionMode() {
+    const operation = $('fractionOperator').value;
+    const converting = operation === 'convert';
+    $('fractionB').hidden = converting;
+    $('fractionArithmetic').classList.toggle('convert-layout', converting);
+    $('fractionCalculate').textContent = converting ? 'Convert' : 'Calculate';
+  }
+
+  function calculateFractionMode() {
+    const operation = $('fractionOperator').value;
+    if (!operation) {
+      showModeMessage('Choose an operation', true);
+      return;
+    }
+    if (operation === 'convert') convertDecimalToFraction();
+    else calculateFraction();
+  }
+
+  function programmerValue(text, base) {
+    const pattern = base === 2 ? /^[01]+$/ : base === 16 ? /^[0-9a-f]+$/i : /^\d+$/;
+    if (!pattern.test(text.trim())) throw new Error(`Invalid digit for base ${base}`);
+    return BigInt(`0${base === 16 ? 'x' : base === 2 ? 'b' : ''}${text.trim()}`);
+  }
+
+  function calculateProgrammer() {
+    try {
+      if (!$('programmerOperation').value) throw new Error('Choose an operation');
+      if (!$('programmerBase').value) throw new Error('Choose an input base');
+      const base = Number($('programmerBase').value);
+      let value = programmerValue($('programmerInput').value, base);
+      const operation = $('programmerOperation').value;
+      if (operation !== 'none') {
+        const operand = programmerValue($('programmerOperand').value, base);
+        if (operation === 'and') value &= operand;
+        if (operation === 'or') value |= operand;
+        if (operation === 'xor') value ^= operand;
+      }
+      out.textContent = `Decimal: ${value.toString()}\nBinary: ${value.toString(2)}\nHexadecimal: ${value.toString(16).toUpperCase()}`;
+      out.classList.add('stats-out');
+      showModeMessage('');
+      addHistory(`${$('programmerInput').value} ${operation}`, value.toString(), `Decimal: ${value.toString()}, Binary: ${value.toString(2)}, Hexadecimal: ${value.toString(16).toUpperCase()}`);
+    } catch (error) {
+      out.textContent = '';
+      showModeMessage(error.message, true);
+    }
+  }
+
+  function updateProgrammerOperation() {
+    const operand = $('programmerOperand');
+    const operation = $('programmerOperation').value;
+    const converting = operation === 'none';
+    operand.hidden = converting;
+    $('programmerOperationRow').classList.toggle('one-column', converting);
+    $('programmerCalculate').textContent = converting ? 'Convert' : 'Calculate';
+  }
+
+  function parseComplex(value) {
+    let text = value.replace(/\s+/g, '').toLowerCase();
+    while (text.startsWith('(') && text.endsWith(')')) {
+      let depth = 0;
+      let wrapsWholeValue = false;
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] === '(') depth++;
+        if (text[i] === ')') depth--;
+        if (depth === 0 && i === text.length - 1) wrapsWholeValue = true;
+        if (depth === 0 && i < text.length - 1) break;
+      }
+      if (!wrapsWholeValue) break;
+      text = text.slice(1, -1);
+    }
+
+    const number = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)';
+    let match = new RegExp(`^(${number})([+-])((?:\\d+(?:\\.\\d*)?|\\.\\d+)?)i$`).exec(text);
+    if (match) {
+      return { real: Number(match[1]), imaginary: Number(match[2] + (match[3] || '1')) };
+    }
+    match = new RegExp(`^(${number})i([+-])(${number.slice(3)})?$`).exec(text);
+    if (match) {
+      return { real: 0, imaginary: Number(match[1].replace(/i$/, '')) };
+    }
+    if (/^([+-]?)(?:i)$/.test(text)) {
+      return { real: 0, imaginary: text.startsWith('-') ? -1 : 1 };
+    }
+    match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)?)i$/.exec(text);
+    if (match) {
+      const coefficient = text.endsWith('-i') ? '-1' : text.endsWith('+i') ? '1' : (match[1] || '1');
+      return { real: 0, imaginary: Number(coefficient) };
+    }
+    match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))$/.exec(text);
+    if (match) return { real: Number(match[1]), imaginary: 0 };
+    throw new Error('Use complex values such as 1+2i or 3-i');
+  }
+
+  function calculateComplex() {
+    try {
+      const expression = $('complexInput').value.replace(/\s+/g, '').replace(/−/g, '-');
+      if (!expression) throw new Error('Enter a complex expression');
+
+      try {
+        const standalone = parseComplex(expression);
+        const real = Number(standalone.real.toFixed(12));
+        const imaginary = Number(standalone.imaginary.toFixed(12));
+        if (imaginary === 0) out.textContent = real.toString();
+        else if (real === 0) {
+          if (imaginary === 1) out.textContent = 'i';
+          else if (imaginary === -1) out.textContent = '-i';
+          else out.textContent = `${imaginary < 0 ? '-' : ''}${Math.abs(imaginary)}i`;
+        }
+        else {
+          const imaginaryPart = imaginary === 1 ? 'i' : imaginary === -1 ? '-i' : `${Math.abs(imaginary)}i`;
+          out.textContent = `${real}${imaginary < 0 ? ' - ' : ' + '}${imaginaryPart}`;
+        }
+        showModeMessage('');
+        addHistory(expression, out.textContent, out.textContent);
+        return;
+      } catch (_) {}
+
+      let split = null;
+      let depth = 0;
+      for (let i = 0; i < expression.length; i++) {
+        if (expression[i] === '(') depth++;
+        else if (expression[i] === ')') depth--;
+        else if (depth === 0 && /^[+*\/-]$/.test(expression[i])) {
+          const leftText = expression.slice(0, i);
+          const rightText = expression.slice(i + 1);
+          try {
+            split = { left: parseComplex(leftText), right: parseComplex(rightText), operator: expression[i] };
+            break;
+          } catch (_) {}
+        }
+      }
+      if (!split) throw new Error('Enter two complex values and an operator');
+      const left = split.left;
+      const right = split.right;
+      let real, imaginary;
+      if (split.operator === '+') {
+        real = left.real + right.real; imaginary = left.imaginary + right.imaginary;
+      } else if (split.operator === '-') {
+        real = left.real - right.real; imaginary = left.imaginary - right.imaginary;
+      } else if (split.operator === '*') {
+        real = left.real * right.real - left.imaginary * right.imaginary;
+        imaginary = left.real * right.imaginary + left.imaginary * right.real;
+      } else {
+        const denominator = right.real ** 2 + right.imaginary ** 2;
+        if (denominator === 0) throw new Error('Cannot divide by zero complex value');
+        real = (left.real * right.real + left.imaginary * right.imaginary) / denominator;
+        imaginary = (left.imaginary * right.real - left.real * right.imaginary) / denominator;
+      }
+      const realText = Number(real.toFixed(12));
+      const imaginaryText = Number(imaginary.toFixed(12));
+      let result;
+      if (imaginaryText === 0) {
+        result = realText.toString();
+      } else if (realText === 0) {
+        if (imaginaryText === 1) result = 'i';
+        else if (imaginaryText === -1) result = '-i';
+        else result = `${imaginaryText < 0 ? '-' : ''}${Math.abs(imaginaryText)}i`;
+      } else {
+        const imaginaryPart = imaginaryText === 1 ? 'i' : imaginaryText === -1 ? '-i' : `${Math.abs(imaginaryText)}i`;
+        result = `${realText}${imaginaryText < 0 ? ' - ' : ' + '}${imaginaryPart}`;
+      }
+      out.textContent = result;
+      showModeMessage('');
+      addHistory(expression, result, result);
+    } catch (error) {
+      out.textContent = '';
+      showModeMessage(error.message, true);
+    }
+  }
+
+  $('fractionCalculate').addEventListener('click', calculateFractionMode);
+  $('fractionOperator').addEventListener('change', updateFractionMode);
+  updateFractionMode();
+  $('programmerCalculate').addEventListener('click', calculateProgrammer);
+  $('programmerOperation').addEventListener('change', updateProgrammerOperation);
+  updateProgrammerOperation();
+  $('programmerBase').addEventListener('change', () => {
+    const placeholder = $('programmerBase').querySelector('option[value=""]');
+    if ($('programmerBase').value && placeholder) placeholder.disabled = true;
+  });
+  $('complexCalculate').addEventListener('click', calculateComplex);
+
   /* background: particles.js */
   function bg() {
     if (typeof particlesJS !== 'function') return;
@@ -1646,12 +3003,25 @@ categorySelect.addEventListener('change', () => {
   if (!matchMedia('(pointer:coarse)').matches) exp.focus();
 
   // Allow the function menu to insert expressions
-  window.insertCalculatorFunction = function(symbol) {
+  window.insertCalculatorFunction = function(symbol, hasGhostSlots = false) {
     if (!converterPanel.hidden) {
       closeUnitConverter();
     }
 
-    insert(symbol);
+    insert(symbol, hasGhostSlots ? symbol.indexOf('(') + 1 : symbol.length);
+    if (hasGhostSlots) exp.focus();
+  };
+
+  /* ---------- matrix ---------- */
+  window.insertCalculatorMatrix = function(rows, columns) {
+    if (rows * columns > MATRIX_ENTRY_LIMIT) {
+      msg.className = 'err';
+      msg.textContent = `Matrices can contain at most ${MATRIX_ENTRY_LIMIT} entries.`;
+      return;
+    }
+    const row = `[${Array(columns).fill('0').join(',')}]`;
+    window.insertCalculatorFunction(`matrix([${Array(rows).fill(row).join(',')}])`);
+    exp.focus();
   };
 
 })();
@@ -1662,6 +3032,7 @@ const sideMenu = document.getElementById("sideMenu");
 const categoryFilter = document.getElementById("categoryFilter");
 const functionSearch = document.getElementById("functionSearch");
 const functionList = document.getElementById("functionList");
+const SYMBOLIC_SIDEBAR_FUNCTIONS = new Set(["derivative", "integral", "definite_integral", "solve"]);
 
 // Menu Toggle Logic
 menuToggle.addEventListener("click", () => {
@@ -1698,6 +3069,7 @@ function loadCategories() {
 }
 
 // Display functions matching category and search
+
 function displayFunctions() {
   const search = functionSearch.value.toLowerCase().trim();
   const category = categoryFilter.value;
@@ -1727,23 +3099,105 @@ function displayFunctions() {
   }
 
   filtered.forEach(func => {
-    const button = document.createElement("button");
-    button.className = "function-item";
-    button.type = "button";
+    const isMatrix =
+      func.symbol === "matrix" ||
+      func.symbol === "matrix(";
+
+    const row = document.createElement("div");
+    row.className = "function-item";
 
     const name = document.createElement("span");
+    name.className = "function-name";
     name.textContent = func.name;
 
     const symbol = document.createElement("small");
+    symbol.className = "function-symbol";
     symbol.textContent = func.symbol;
 
-    button.append(name, symbol);
+    // Regular functions
+    if (!isMatrix) {
+      row.setAttribute("role", "button");
+      row.tabIndex = 0;
 
-    button.addEventListener("click", () => {
-      window.insertCalculatorFunction(func.symbol);
-    });
+      const insert = () => {
+        window.insertCalculatorFunction(func.symbol, SYMBOLIC_SIDEBAR_FUNCTIONS.has(func.id));
+      };
 
-    functionList.appendChild(button);
+      row.addEventListener("click", insert);
+
+      row.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          insert();
+        }
+      });
+
+      row.append(name, symbol);
+    }
+
+    // Matrix function
+    else {
+      const matrixButton = document.createElement("button");
+      matrixButton.type = "button";
+      matrixButton.className = "matrix-function-button";
+      matrixButton.append(name);
+
+      const dimensions = document.createElement("div");
+      dimensions.className = "matrix-dimensions";
+
+      const rows = document.createElement("input");
+      rows.type = "number";
+      rows.min = "1";
+      rows.step = "1";
+      rows.value = "2";
+      rows.setAttribute("aria-label", "Matrix rows");
+
+      const multiply = document.createElement("span");
+      multiply.textContent = "×";
+
+      const cols = document.createElement("input");
+      cols.type = "number";
+      cols.min = "1";
+      cols.step = "1";
+      cols.value = "2";
+      cols.setAttribute("aria-label", "Matrix columns");
+
+      const insertMatrix = () => {
+        const r = Number(rows.value);
+        const c = Number(cols.value);
+
+        if (
+          !Number.isSafeInteger(r) ||
+          !Number.isSafeInteger(c) ||
+          r < 1 ||
+          c < 1
+        ) {
+          alert("Enter valid positive whole numbers.");
+          return;
+        }
+
+        window.insertCalculatorMatrix(r, c);
+      };
+
+      matrixButton.addEventListener("click", insertMatrix);
+
+      // Clicking the symbol also inserts the matrix.
+      symbol.classList.add("matrix-symbol");
+      symbol.setAttribute("role", "button");
+      symbol.tabIndex = 0;
+      symbol.addEventListener("click", insertMatrix);
+      symbol.addEventListener("keydown", e => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          insertMatrix();
+        }
+      });
+
+      dimensions.append(rows, multiply, cols);
+      row.append(matrixButton, dimensions, symbol);
+    }
+
+    functionList.appendChild(row);
   });
 }
 

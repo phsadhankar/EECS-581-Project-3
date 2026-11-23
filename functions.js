@@ -142,9 +142,57 @@ const calculatorFunctions = [
     name: "All Statistics",
     symbol: "stats(",
     categories: ["Statistics"]
+  },
+  {
+    id: "matrix",
+    name: "Matrix",
+    symbol: "matrix",
+    categories: ["Matrices"]
+  },
+  {
+    id: "transpose",
+    name: "Transpose",
+    symbol: "transpose(",
+    categories: ["Matrices"]
+  },
+  {
+    id: "det",
+    name: "Determinant",
+    symbol: "det(",
+    categories: ["Matrices"]
+  },
+  {
+    id: "inverse",
+    name: "Inverse",
+    symbol: "inverse(",
+    categories: ["Matrices"]
+  },
+  {
+    id: "derivative",
+    name: "Derivative",
+    symbol: "d/dx()",
+    categories: ["Calculus"]
+  },
+  {
+    id: "integral",
+    name: "Indefinite Integral",
+    symbol: "integral(, )",
+    categories: ["Calculus"]
+  },
+  {
+    id: "definite_integral",
+    name: "Definite Integral",
+    symbol: "integral(, , , )",
+    categories: ["Calculus"]
+  },
+  {
+    id: "solve",
+    name: "Solve for Variable",
+    symbol: "solve(, )",
+    categories: ["Algebra"]
   }
 ];
 
 const functionRegistry = new Map(
-  calculatorFunctions.map(func => [func.id, func])
+  calculatorFunctions.filter(func => func.id !== "definite_integral").map(func => [func.id, func])
 );
