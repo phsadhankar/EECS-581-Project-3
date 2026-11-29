@@ -353,6 +353,7 @@
   let useGrouping = true;
   let displayMode = 'auto';
   let displayPrecision = 6;
+  let scientificNotation = false;
 
   function localeInfo() {
     return LOCALES[activeLocale] || LOCALES['en-US'];
@@ -1883,15 +1884,23 @@ categorySelect.addEventListener('change', () => {
   const fractionPanel = $('fractionPanel');
   const programmerPanel = $('programmerPanel');
   const complexPanel = $('complexPanel');
-  // Requirements 14, 35, 37: display formatting controls
+  // Requirements 14, 35, 37, 39: display formatting controls
   const precisionModeSelect = $('precisionMode');
   const precisionInput = $('precisionValue');
   const localeSelect = $('localeSelect');
   const groupingToggle = $('groupingToggle');
+  const sciToggle = $('sciToggle');
   precisionModeSelect.addEventListener('change', applyDisplayPreferences);
   precisionInput.addEventListener('input', applyDisplayPreferences);
   localeSelect.addEventListener('change', applyDisplayPreferences);
   groupingToggle.addEventListener('change', applyDisplayPreferences);
+  if (sciToggle) {
+    sciToggle.addEventListener('click', () => {
+      scientificNotation = !scientificNotation;
+      syncSciToggleUI();
+      applyDisplayPreferences();
+    });
+  }
   loadDisplayPreferences();
   // Requirement 25: Financial Scenario Comparison
   const scenarioName = $('scenarioName');
@@ -2618,9 +2627,88 @@ categorySelect.addEventListener('change', () => {
     return sign + integer + (fraction !== undefined ? info.decimal + fraction : '') + exponent;
   }
 
-  // Requirement 14: format only the displayed text; the stored result keeps full precision.
+  function roundDigitString(digits, targetLength) {
+    const kept = digits.slice(0, targetLength).split('').map(Number);
+    const roundUp = targetLength < digits.length && Number(digits[targetLength]) >= 5;
+    if (!roundUp) {
+      return { digits: kept.join(''), carry: false };
+    }
+    let carry = 1;
+    for (let i = kept.length - 1; i >= 0 && carry > 0; i--) {
+      const sum = kept[i] + carry;
+      kept[i] = sum % 10;
+      carry = Math.floor(sum / 10);
+    }
+    if (carry > 0) {
+      return { digits: '1' + '0'.repeat(targetLength - 1), carry: true };
+    }
+    return { digits: kept.join(''), carry: false };
+  }
+
+  // Requirement 39: format a numeric string as "coefficient × 10^exponent"
+  // while respecting precision (ID 14) and locale (ID 35) for display only.
+  function formatScientificNotation(text) {
+    const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(String(text).trim());
+    if (!match) return localizeNumber(String(text));
+
+    const sign = match[1] || '';
+    const intPart = match[2];
+    const fracPart = match[3] || '';
+    const baseExp = match[4] ? BigInt(match[4]) : 0n;
+    const allDigits = intPart + fracPart;
+    const firstNonZero = allDigits.search(/[1-9]/);
+    const info = localeInfo();
+
+    if (firstNonZero === -1) {
+      if (displayMode === 'decimal') {
+        const places = Math.min(15, Math.max(0, displayPrecision));
+        return places > 0 ? '0' + info.decimal + '0'.repeat(places) : '0';
+      }
+      if (displayMode === 'sigfig') {
+        const places = Math.min(15, Math.max(1, displayPrecision));
+        return places > 1 ? '0' + info.decimal + '0'.repeat(places - 1) : '0';
+      }
+      return '0';
+    }
+
+    let sciExp = baseExp + BigInt(intPart.length - 1 - firstNonZero);
+    let sigDigits = allDigits.slice(firstNonZero);
+
+    if (displayMode === 'auto') {
+      sigDigits = sigDigits.replace(/0+$/, '') || '0';
+    } else {
+      const targetDigits = displayMode === 'decimal'
+        ? 1 + Math.min(15, Math.max(0, displayPrecision))
+        : Math.min(15, Math.max(1, displayPrecision));
+
+      if (sigDigits.length < targetDigits) {
+        sigDigits = sigDigits.padEnd(targetDigits, '0');
+      } else if (sigDigits.length > targetDigits) {
+        const rounded = roundDigitString(sigDigits, targetDigits);
+        sigDigits = rounded.digits;
+        if (rounded.carry) sciExp += 1n;
+      }
+    }
+
+    const coeffInt = sigDigits[0];
+    const coeffFrac = sigDigits.slice(1);
+    const coeff = sign + coeffInt + (coeffFrac ? info.decimal + coeffFrac : '');
+    return `${coeff} × 10^${sciExp.toString()}`;
+  }
+
+  function syncSciToggleUI() {
+    if (!sciToggle) return;
+    sciToggle.setAttribute('aria-pressed', scientificNotation ? 'true' : 'false');
+    sciToggle.classList.toggle('active', scientificNotation);
+    sciToggle.textContent = scientificNotation ? 'SCI: ON' : 'SCI';
+  }
+
+  // Requirements 14 and 39: format only the displayed text; the stored result keeps full precision.
   function formatDisplay(value, display) {
     if (display) return display;
+    if (scientificNotation) {
+      return formatScientificNotation(String(value));
+    }
     let text;
     if (displayMode === 'auto') {
       text = String(value);
@@ -2643,6 +2731,7 @@ categorySelect.addEventListener('change', () => {
     if (saved && typeof saved === 'object') {
       if (saved.locale && LOCALES[saved.locale]) activeLocale = saved.locale;
       if (typeof saved.grouping === 'boolean') useGrouping = saved.grouping;
+      if (typeof saved.scientificNotation === 'boolean') scientificNotation = saved.scientificNotation;
       if (saved.precisionMode === 'auto' || saved.precisionMode === 'decimal' || saved.precisionMode === 'sigfig') {
         displayMode = saved.precisionMode;
       }
@@ -2656,6 +2745,7 @@ categorySelect.addEventListener('change', () => {
     precisionInput.value = String(displayPrecision);
     precisionInput.min = displayMode === 'decimal' ? '0' : '1';
     precisionInput.disabled = displayMode === 'auto';
+    syncSciToggleUI();
   }
 
   function saveDisplayPreferences() {
@@ -2664,12 +2754,13 @@ categorySelect.addEventListener('change', () => {
         locale: activeLocale,
         grouping: useGrouping,
         precisionMode: displayMode,
-        precision: displayPrecision
+        precision: displayPrecision,
+        scientificNotation: scientificNotation
       }));
     } catch (e) { }
   }
 
-  // Requirements 14, 35, 37: re-render results without changing stored values.
+  // Requirements 14, 35, 37, 39: re-render results without changing stored values.
   function applyDisplayPreferences() {
     activeLocale = LOCALES[localeSelect.value] ? localeSelect.value : 'en-US';
     useGrouping = groupingToggle.checked;
@@ -2680,13 +2771,15 @@ categorySelect.addEventListener('change', () => {
     displayPrecision = Math.min(15, Math.max(min, places));
     precisionInput.min = String(min);
     precisionInput.disabled = displayMode === 'auto';
+    syncSciToggleUI();
     saveDisplayPreferences();
     renderHistory();
     if (converterPanel.hidden && tolerancePanel.hidden && financialPanel.hidden &&
         fractionPanel.hidden && programmerPanel.hidden && complexPanel.hidden) {
-      // Requirements 35 and 37: if the expression was written with the old separators,
-      // keep showing the last successful result reformatted for the new locale.
-      if (exp.value.trim()) {
+      // Requirements 35, 37, and 39: reformat committed or live results without changing stored values.
+      if (fresh && lastResult) {
+        displayResult(lastResult);
+      } else if (exp.value.trim()) {
         const r = run(exp.value, deg, previousAnswer);
         if (r.ok) displayResult(r);
         else if (lastResult) displayResult(lastResult);
