@@ -3578,3 +3578,109 @@ functionSearch.addEventListener("input", displayFunctions);
 // Initialize
 loadCategories();
 displayFunctions();
+
+
+// R31 - SCIENTIFIC CONSTANTS LIBRARY
+// Store the approved starter constants.
+// Values are stored as strings to preserve their precision.
+const scientificConstants = [
+  {
+    name: "Speed of light in vacuum",
+    symbol: "c",
+    value: "299792458",
+    unit: "m/s",
+    aliases: ["speed of light", "light speed"],
+    source: "Exact SI-defined value"
+  },
+  {
+    name: "Standard gravitational acceleration",
+    symbol: "g",
+    value: "9.80665",
+    unit: "m/s²",
+    aliases: ["gravity", "standard gravity"],
+    source: "Conventional standard value"
+  }
+];
+
+// Get the Constants Library HTML elements.
+const constantSearch = document.getElementById("constantSearch");
+const constantList = document.getElementById("constantList");
+const constantDetails = document.getElementById("constantDetails");
+
+// Display constants matching the search.
+function displayConstants() {
+  const search = constantSearch.value.toLowerCase().trim();
+
+  const filtered = scientificConstants.filter(constant => {
+    return (
+      constant.name.toLowerCase().includes(search) ||
+      constant.symbol.toLowerCase().includes(search) ||
+      constant.aliases.some(alias => alias.includes(search))
+    );
+  });
+
+  constantList.replaceChildren();
+
+  if (filtered.length === 0) {
+    const message = document.createElement("p");
+    message.textContent = "No constants found.";
+    constantList.appendChild(message);
+    return;
+  }
+
+  filtered.forEach(constant => {
+    const row = document.createElement("div");
+    row.className = "function-item";
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+
+    const name = document.createElement("span");
+    name.className = "function-name";
+    name.textContent = constant.name;
+
+    const symbol = document.createElement("small");
+    symbol.className = "function-symbol";
+    symbol.textContent = constant.symbol;
+
+    // Show details when a constant is selected.
+    const selectConstant = () => {
+      constantDetails.replaceChildren();
+
+      const details = document.createElement("p");
+      details.textContent =
+        `${constant.name} (${constant.symbol}) = ${constant.value} ${constant.unit}`;
+
+      const source = document.createElement("small");
+      source.textContent = `Source: ${constant.source}`;
+
+      // Insert the numeric value into the calculator.
+      const insertButton = document.createElement("button");
+      insertButton.type = "button";
+      insertButton.textContent = "Insert Value";
+
+      insertButton.addEventListener("click", () => {
+        window.insertCalculatorFunction(constant.value);
+      });
+
+      constantDetails.append(details, source, insertButton);
+    };
+
+    row.addEventListener("click", selectConstant);
+
+    row.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        selectConstant();
+      }
+    });
+
+    row.append(name, symbol);
+    constantList.appendChild(row);
+  });
+}
+
+// Update the library as the user types.
+constantSearch.addEventListener("input", displayConstants);
+
+// Display all constants when the calculator loads.
+displayConstants();
