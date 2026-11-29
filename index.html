@@ -74,7 +74,7 @@
       <div id="out" aria-live="polite">0</div>
       <div id="msg" aria-live="polite"></div>
 
-      <!-- Requirements 14, 35, 37: Display formatting preferences -->
+      <!-- Requirements 14, 35, 37, 39: Display formatting preferences -->
       <div id="precisionBar" class="precision-bar" role="group" aria-label="Display preferences">
         <label for="precisionMode">Precision</label>
         <select id="precisionMode" aria-label="Display precision mode">
@@ -109,6 +109,16 @@
           <input id="groupingToggle" type="checkbox" checked />
           Group digits
         </label>
+
+        <button
+          id="sciToggle"
+          type="button"
+          class="sci-toggle"
+          aria-pressed="false"
+          title="Toggle scientific notation display"
+        >
+          SCI
+        </button>
       </div>
 
       <!-- Requirement 09: Financial calculations -->
