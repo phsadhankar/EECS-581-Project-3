@@ -232,6 +232,45 @@ main {
   text-decoration: underline wavy var(--err);
   text-underline-offset: 4px;
 }
+/* Requirements 14, 35, 37: display formatting preferences */
+.precision-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 6px;
+  color: var(--mute);
+  font-size: 12px;
+}
+.precision-bar > label {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.precision-bar select,
+.precision-bar input[type="number"] {
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--key);
+  color: var(--ink);
+  font-size: 12px;
+}
+.precision-bar input[type="number"] {
+  width: 56px;
+}
+.precision-bar input[type="number"]:disabled {
+  opacity: 0.5;
+}
+.grouping-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.grouping-toggle input {
+  width: auto;
+  min-height: auto;
+}
 .keys {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

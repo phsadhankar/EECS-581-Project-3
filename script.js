@@ -332,7 +332,7 @@
     )));
   }
 
-  const OPS = { '+': '+', '-': '-', '−': '-', '*': '*', '×': '*', '·': '*', '/': '/', '÷': '/', '^': '^', '(': '(', ')': ')', ',': ',', '[': '[', ']': ']', '=': '=' };
+  const OPS = { '+': '+', '-': '-', '−': '-', '*': '*', '×': '*', '·': '*', '/': '/', '÷': '/', '^': '^', '(': '(', ')': ')', ',': ',', ';': ',', '[': '[', ']': ']', '=': '=' };
   const FUNCS = { sin: 1, cos: 1, tan: 1, asin: 1, acos: 1, atan: 1, sqrt: 1, ln: 1, log: 1, exp: 1, abs: 1, prime: 1, fact: 1, gcd: 2, lcm: 2, pinc: 2, pdec: 2, pdiff: 2, mean: 1, medn: 1, mode: 1, stdev: 1, var: 1, stats: 1 };
   const CONSTS = {
     pi: Decimal.fromString('3.14159265358979323846264338327950288419716939937510'),
@@ -340,12 +340,79 @@
     e: Decimal.fromString('2.71828182845904523536028747135266249775724709369995')
   };
 
+  // Requirements 35 and 37: locale-aware display and input separators.
+  const LOCALES = {
+    'en-US': { decimal: '.', group: ',' },
+    'en-GB': { decimal: '.', group: ',' },
+    'de-DE': { decimal: ',', group: '.' },
+    'fr-FR': { decimal: ',', group: '\u202f' },
+    'es-ES': { decimal: ',', group: '.' }
+  };
+  const DISPLAY_PREFS_KEY = 'calculator-display-prefs-v1';
+  let activeLocale = 'en-US';
+  let useGrouping = true;
+  let displayMode = 'auto';
+  let displayPrecision = 6;
+
+  function localeInfo() {
+    return LOCALES[activeLocale] || LOCALES['en-US'];
+  }
+
+  function isDigitChar(ch) {
+    return ch >= '0' && ch <= '9';
+  }
+
+  // Reads one numeric literal, accepting the active locale's decimal and grouping symbols.
+  // The returned normalized value always uses "." as the decimal point.
+  function readLocaleNumber(s, start) {
+    const { decimal, group } = localeInfo();
+    const isGroupChar = ch => ch === group || (group === '\u202f' && ch === '\u00a0');
+    let i = start, normalized = '', sawDigit = false, sawDecimal = false;
+
+    if (s[i] === decimal) {
+      if (!isDigitChar(s[i + 1])) return null;
+      normalized = '0.';
+      sawDecimal = true;
+      i++;
+    }
+
+    while (i < s.length) {
+      const ch = s[i];
+      if (isDigitChar(ch)) {
+        normalized += ch;
+        sawDigit = true;
+        i++;
+        continue;
+      }
+      if (!sawDecimal && ch === decimal) {
+        normalized += '.';
+        sawDecimal = true;
+        i++;
+        continue;
+      }
+      if (!sawDecimal && sawDigit && isGroupChar(ch)) {
+        // A grouping separator is only valid before a complete group of three digits.
+        let j = i + 1, count = 0;
+        while (j < s.length && isDigitChar(s[j])) { count++; j++; }
+        if (count === 3) {
+          normalized += s.slice(i + 1, j);
+          i = j;
+          continue;
+        }
+      }
+      break;
+    }
+
+    if (!sawDigit) return null;
+    return { text: s.slice(start, i), normalized, length: i - start };
+  }
+
   function tokenize(s) {
     const t = []; let i = 0, m;
     while (i < s.length) {
       const c = s[i], rest = s.slice(i);
       if (/\s/.test(c)) { i++; continue; }
-      if ((m = /^(\d+\.?\d*|\.\d+)/.exec(rest))) { t.push({ k: 'num', v: Decimal.fromString(m[1]), text: m[1], pos: i, len: m[1].length }); i += m[1].length; continue; }
+      if ((m = readLocaleNumber(s, i))) { t.push({ k: 'num', v: Decimal.fromString(m.normalized), text: m.text, pos: i, len: m.length }); i += m.length; continue; }
       if ((m = /^d\s*\/\s*d([a-z]?)(?=\s*\()/i.exec(rest))) {
         t.push({ k: 'id', v: 'derivative', variable: m[1].toLowerCase(), text: m[0], pos: i, len: m[0].length });
         i += m[0].length;
@@ -1816,6 +1883,16 @@ categorySelect.addEventListener('change', () => {
   const fractionPanel = $('fractionPanel');
   const programmerPanel = $('programmerPanel');
   const complexPanel = $('complexPanel');
+  // Requirements 14, 35, 37: display formatting controls
+  const precisionModeSelect = $('precisionMode');
+  const precisionInput = $('precisionValue');
+  const localeSelect = $('localeSelect');
+  const groupingToggle = $('groupingToggle');
+  precisionModeSelect.addEventListener('change', applyDisplayPreferences);
+  precisionInput.addEventListener('input', applyDisplayPreferences);
+  localeSelect.addEventListener('change', applyDisplayPreferences);
+  groupingToggle.addEventListener('change', applyDisplayPreferences);
+  loadDisplayPreferences();
   // Requirement 25: Financial Scenario Comparison
   const scenarioName = $('scenarioName');
   const saveScenario = $('saveScenario');
@@ -2129,6 +2206,7 @@ categorySelect.addEventListener('change', () => {
   const STORAGE_KEY = 'calculator-history-v1';  // Requirement 03: Name used to save our history in the browser.
   let history = [];                 // Requirement 03: The array to hold all completed calculations.
   let previousAnswer = null;        // Requirement 03: This variable stores the last successful answer.
+  let lastResult = null;            // Requirements 35 and 37: last successful result for reformatting.
 
   // Requirement 03: loadHistory() loads saved history when the calculator opens. Firstly getting the
   // saved history from localStorage. If the saved history exists, it'll be converted back into an
@@ -2222,8 +2300,9 @@ categorySelect.addEventListener('change', () => {
       button.type = 'button';
       button.className = 'history-entry';
 
-      // Show the expression and its result.
-      button.textContent = item.expression + ' = ' + (item.display || item.result);
+      // Show the expression and its result. Requirements 35 and 37: history uses the
+      // current locale and grouping settings, but the stored result never changes.
+      button.textContent = item.expression + ' = ' + formatDisplay( item.result, item.display );
 
       button.title = 'Recall this expression';
 
@@ -2366,12 +2445,12 @@ categorySelect.addEventListener('change', () => {
         let from = start, depth = 0, end = start;
         for (; end <= value.length; end++) {
           const char = value[end];
-          if (end === value.length || (depth === 0 && (char === ',' || char === ')'))) {
+          if (end === value.length || (depth === 0 && (char === ',' || char === ';' || char === ')'))) {
             const text = value.slice(from, end);
             const trimStart = text.trimStart();
             const left = end - trimStart.length, right = left + trimStart.trimEnd().length;
             slots.push({ from, to: end, left, right, label: labels[slots.length] });
-            if (char !== ',') break;
+            if (char !== ',' && char !== ';') break;
             from = end + 1;
           } else if (char === '(' || char === '[') {
             depth++;
@@ -2523,11 +2602,108 @@ categorySelect.addEventListener('change', () => {
   if (matchMedia('(pointer:coarse)').matches) exp.inputMode = 'none';
   const renderExpressionHints = attachExpressionHints(exp, $('expr-ghosts'));
 
+  // Requirements 35 and 37: localize numeric text and optionally add grouping separators.
+  function localizeNumber(text) {
+    const match = /^(-?)(\d+)(?:\.(\d+))?(?:([eE])([+-]?\d+))?$/.exec(text);
+    if (!match) return text;
+    const info = localeInfo();
+    const sign = match[1] || '';
+    let integer = match[2];
+    const fraction = match[3];
+    const exponent = match[4] ? match[4] + match[5] : '';
+    if (useGrouping && integer.length > 3) {
+      // Grouping starts at four integer digits (1,000) and follows the active locale.
+      integer = integer.replace(/\B(?=(\d{3})+(?!\d))/g, info.group);
+    }
+    return sign + integer + (fraction !== undefined ? info.decimal + fraction : '') + exponent;
+  }
+
+  // Requirement 14: format only the displayed text; the stored result keeps full precision.
+  function formatDisplay(value, display) {
+    if (display) return display;
+    let text;
+    if (displayMode === 'auto') {
+      text = String(value);
+    } else {
+      const num = Number(value);
+      if (!Number.isFinite(num)) return localizeNumber(String(value));
+      const places = Math.min(15, Math.max(displayMode === 'decimal' ? 0 : 1, displayPrecision));
+      text = displayMode === 'decimal' ? num.toFixed(places) : num.toPrecision(places);
+    }
+    return localizeNumber(text);
+  }
+
+  function loadDisplayPreferences() {
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(DISPLAY_PREFS_KEY) || 'null');
+    } catch (e) {
+      saved = null;
+    }
+    if (saved && typeof saved === 'object') {
+      if (saved.locale && LOCALES[saved.locale]) activeLocale = saved.locale;
+      if (typeof saved.grouping === 'boolean') useGrouping = saved.grouping;
+      if (saved.precisionMode === 'auto' || saved.precisionMode === 'decimal' || saved.precisionMode === 'sigfig') {
+        displayMode = saved.precisionMode;
+      }
+      let places = Number.isInteger(saved.precision) ? saved.precision : displayPrecision;
+      const min = displayMode === 'decimal' ? 0 : 1;
+      displayPrecision = Math.min(15, Math.max(min, places));
+    }
+    localeSelect.value = activeLocale;
+    groupingToggle.checked = useGrouping;
+    precisionModeSelect.value = displayMode;
+    precisionInput.value = String(displayPrecision);
+    precisionInput.min = displayMode === 'decimal' ? '0' : '1';
+    precisionInput.disabled = displayMode === 'auto';
+  }
+
+  function saveDisplayPreferences() {
+    try {
+      localStorage.setItem(DISPLAY_PREFS_KEY, JSON.stringify({
+        locale: activeLocale,
+        grouping: useGrouping,
+        precisionMode: displayMode,
+        precision: displayPrecision
+      }));
+    } catch (e) { }
+  }
+
+  // Requirements 14, 35, 37: re-render results without changing stored values.
+  function applyDisplayPreferences() {
+    activeLocale = LOCALES[localeSelect.value] ? localeSelect.value : 'en-US';
+    useGrouping = groupingToggle.checked;
+    displayMode = precisionModeSelect.value;
+    let places = parseInt(precisionInput.value, 10);
+    if (!Number.isFinite(places)) places = 6;
+    const min = displayMode === 'decimal' ? 0 : 1;
+    displayPrecision = Math.min(15, Math.max(min, places));
+    precisionInput.min = String(min);
+    precisionInput.disabled = displayMode === 'auto';
+    saveDisplayPreferences();
+    renderHistory();
+    if (converterPanel.hidden && tolerancePanel.hidden && financialPanel.hidden &&
+        fractionPanel.hidden && programmerPanel.hidden && complexPanel.hidden) {
+      // Requirements 35 and 37: if the expression was written with the old separators,
+      // keep showing the last successful result reformatted for the new locale.
+      if (exp.value.trim()) {
+        const r = run(exp.value, deg, previousAnswer);
+        if (r.ok) displayResult(r);
+        else if (lastResult) displayResult(lastResult);
+        else preview();
+      } else {
+        preview();
+      }
+    }
+  }
+
   function displayResult(result) {
     const matrix = result.answer instanceof Matrix;
-    const display = matrix ? result.value : (result.display || result.value).replaceAll('-', '−');
+    // Requirements 14, 35, 37: apply precision, locale, and grouping to numeric results.
+    const display = matrix ? result.value : formatDisplay(result.value, result.display).replaceAll('-', '−');
     out.textContent = display;
     out.classList.toggle('stats-out', matrix || result.answer.symbolic === true || display.includes('\n'));
+    lastResult = result;
   }
 
   function preview() {

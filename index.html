@@ -74,6 +74,43 @@
       <div id="out" aria-live="polite">0</div>
       <div id="msg" aria-live="polite"></div>
 
+      <!-- Requirements 14, 35, 37: Display formatting preferences -->
+      <div id="precisionBar" class="precision-bar" role="group" aria-label="Display preferences">
+        <label for="precisionMode">Precision</label>
+        <select id="precisionMode" aria-label="Display precision mode">
+          <option value="auto">Full value</option>
+          <option value="decimal">Decimal places</option>
+          <option value="sigfig">Significant figures</option>
+        </select>
+        <input
+          id="precisionValue"
+          type="number"
+          min="0"
+          max="15"
+          step="1"
+          value="6"
+          aria-label="Number of decimal places or significant figures"
+        />
+
+        <label for="localeSelect">Locale</label>
+        <select
+          id="localeSelect"
+          aria-label="Number format locale"
+          title="In comma-decimal locales, use ; between function arguments."
+        >
+          <option value="en-US" selected>English (US)</option>
+          <option value="en-GB">English (UK)</option>
+          <option value="de-DE">Deutsch (DE)</option>
+          <option value="fr-FR">Français (FR)</option>
+          <option value="es-ES">Español (ES)</option>
+        </select>
+
+        <label class="grouping-toggle">
+          <input id="groupingToggle" type="checkbox" checked />
+          Group digits
+        </label>
+      </div>
+
       <!-- Requirement 09: Financial calculations -->
       <div id="financialPanel" hidden>
         <select id="financialType">
@@ -372,7 +409,7 @@
           <div id="graphCompareView" class="graph-compare-view"></div>
         </section>
       </section>
-      
+
       <!-- Requirement 21: Favorites saved from calculation history -->
       <details id="favoritesPanel" class="history-panel">
         <summary>Favorite calculations</summary>
