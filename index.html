@@ -65,6 +65,28 @@
         />
       </div>
 
+      <!-- Requirement 36: Expression editing context menu -->
+      <div
+        id="calculatorContextMenu"
+        class="calculator-context-menu"
+        role="menu"
+        aria-label="Calculator actions"
+        hidden
+      >
+        <button id="contextUndo" type="button" role="menuitem">Undo</button>
+        <button id="contextRedo" type="button" role="menuitem">Redo</button>
+        <hr />
+        <button id="contextSelectAll" type="button" role="menuitem">Select All</button>
+        <hr />
+        <button id="contextCut" type="button" role="menuitem">Cut</button>
+        <button id="contextCopy" type="button" role="menuitem">Copy</button>
+        <button id="contextPaste" type="button" role="menuitem">Paste</button>
+        <button id="contextDelete" type="button" role="menuitem">Delete</button>
+        <hr />
+        <button id="contextClear" type="button" role="menuitem">Clear</button>
+        <button id="contextScreenshot" type="button" role="menuitem">Screenshot</button>
+      </div>
+
       <!-- Requirement 12: Expression undo and redo -->
       <div id="editControls" class="edit-controls">
         <button id="undoEdit" type="button" disabled>↶ Undo</button>

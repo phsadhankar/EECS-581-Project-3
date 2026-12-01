@@ -1970,6 +1970,290 @@ categorySelect.addEventListener('change', () => {
   $( 'undoEdit' ).addEventListener( 'click', undoExpression );
   $( 'redoEdit' ).addEventListener( 'click', redoExpression );
 
+  // Requirement 36: provide calculator actions from the center panel's context menu.
+  const contextMenu = $('calculatorContextMenu');
+  const contextUndo = $('contextUndo');
+  const contextRedo = $('contextRedo');
+  const contextCut = $('contextCut');
+  const contextCopy = $('contextCopy');
+  const contextPaste = $('contextPaste');
+  const contextDelete = $('contextDelete');
+  let contextField = exp;
+  let contextSelection = { start: 0, end: 0, direction: 'none' };
+
+  function closeContextMenu(restoreFocus = false) {
+    contextMenu.hidden = true;
+    if (restoreFocus) contextField.focus();
+  }
+
+  function restoreContextSelection() {
+    const value = contextField.value || '';
+    const start = Math.min(contextSelection.start, value.length);
+    const end = Math.min(contextSelection.end, value.length);
+    contextField.focus();
+    if (typeof contextField.selectionStart === 'number') {
+      contextField.setSelectionRange(start, end, contextSelection.direction);
+    }
+    return { start, end };
+  }
+
+  function updateContextMenuState() {
+    contextUndo.disabled = contextField !== exp || undoEdits.length === 0;
+    contextRedo.disabled = contextField !== exp || redoEdits.length === 0;
+    const hasSelection = contextSelection.start !== contextSelection.end;
+    contextCut.disabled = !hasSelection;
+    contextDelete.disabled = !hasSelection;
+  }
+
+  function updateExpressionAfterContextEdit() {
+    recordExpressionEdit();
+    fresh = false;
+    preview();
+    updateEditButtons();
+    updateContextMenuState();
+  }
+
+  function fallbackCopy(text) {
+    const temporary = document.createElement('textarea');
+    temporary.value = text;
+    temporary.setAttribute('readonly', '');
+    temporary.style.position = 'fixed';
+    temporary.style.opacity = '0';
+    document.body.appendChild(temporary);
+    temporary.select();
+    const copied = document.execCommand('copy');
+    temporary.remove();
+    contextField.focus();
+    return copied;
+  }
+
+  function replaceContextSelection(text) {
+    const { start, end } = restoreContextSelection();
+    if (contextField.type === 'number') {
+      const value = contextField.value || '';
+      contextField.value = value.slice(0, start) + text + value.slice(end);
+    } else {
+      contextField.setRangeText(text, start, end, 'end');
+    }
+
+    if (contextField === exp) {
+      updateExpressionAfterContextEdit();
+    } else {
+      contextField.dispatchEvent(new Event('input', { bubbles: true }));
+      contextField.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    contextSelection = {
+      start: contextField.selectionStart ?? contextField.value.length,
+      end: contextField.selectionEnd ?? contextField.value.length,
+      direction: contextField.selectionDirection || 'none'
+    };
+    updateContextMenuState();
+  }
+
+  async function copyContextSelection(cut = false) {
+    const { start, end } = contextSelection;
+    const value = contextField.value || '';
+    const text = start === end ? value : value.slice(start, end);
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+        throw new Error('Clipboard API is unavailable');
+      }
+      await navigator.clipboard.writeText(text);
+    } catch (_) {
+      if (!fallbackCopy(text)) {
+        showModeMessage('Copy was blocked by the browser. Check clipboard permissions.', true);
+        return false;
+      }
+    }
+
+    if (cut && start !== end) {
+      replaceContextSelection('');
+    }
+    return true;
+  }
+
+  function downloadCalculatorScreenshot() {
+    const calculator = document.querySelector('main');
+    const bounds = calculator.getBoundingClientRect();
+    const clone = calculator.cloneNode(true);
+    const sourceNodes = [calculator, ...calculator.querySelectorAll('*')];
+    const clonedNodes = [clone, ...clone.querySelectorAll('*')];
+
+    sourceNodes.forEach((source, index) => {
+      const target = clonedNodes[index];
+      if (source instanceof HTMLInputElement) {
+        target.setAttribute('value', source.value);
+        if (source.checked) target.setAttribute('checked', '');
+        else target.removeAttribute('checked');
+      } else if (source instanceof HTMLTextAreaElement) {
+        target.textContent = source.value;
+      } else if (source instanceof HTMLSelectElement) {
+        Array.from(source.options).forEach((option, optionIndex) => {
+          if (option.selected) target.options[optionIndex].setAttribute('selected', '');
+          else target.options[optionIndex].removeAttribute('selected');
+        });
+      }
+    });
+    clone.querySelector('#calculatorContextMenu')?.remove();
+    clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+    const output = calculator.querySelector('#out');
+    const clonedOutput = clone.querySelector('#out');
+    const outputStyles = getComputedStyle(output);
+    ['font-family', 'font-size', 'font-weight', 'font-style', 'line-height'].forEach(property => {
+      clonedOutput.style.setProperty(property, outputStyles.getPropertyValue(property));
+    });
+
+    const styles = Array.from(document.styleSheets).map(sheet => {
+      try {
+        return Array.from(sheet.cssRules, rule => rule.cssText).join('\n');
+      } catch (_) {
+        throw new Error('The calculator styles could not be included in the screenshot.');
+      }
+    }).join('\n').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const rootStyles = getComputedStyle(document.documentElement);
+    const themeVariables = [
+      '--bg', '--panel', '--key', '--ink', '--mute', '--line', '--accent',
+      '--on-accent', '--soft', '--err', '--graph-teal', '--graph-blue',
+      '--graph-orange', '--graph-purple', '--graph-rose', '--mono'
+    ].map(property =>
+      `${property}:${rootStyles.getPropertyValue(property).trim()}`
+    ).join(';').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const bodyStyles = getComputedStyle(document.body);
+    const inheritedStyles = [
+      `font-family:${bodyStyles.fontFamily}`,
+      `font-size:${bodyStyles.fontSize}`,
+      `font-weight:${bodyStyles.fontWeight}`,
+      `line-height:${bodyStyles.lineHeight}`,
+      `color:${bodyStyles.color}`
+    ].join(';').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const width = Math.ceil(bounds.width);
+    const height = Math.ceil(bounds.height);
+    const scale = Math.min(2, window.devicePixelRatio || 1);
+    const markup = new XMLSerializer().serializeToString(clone);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width * scale}" height="${height * scale}" viewBox="0 0 ${width} ${height}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="${themeVariables};${inheritedStyles}"><style>${styles}</style>${markup}</div></foreignObject></svg>`;
+    const downloadUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = 'calculator-screenshot.svg';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+  }
+
+  document.querySelector('main').addEventListener('contextmenu', event => {
+    event.preventDefault();
+    const clickedField = event.target.closest('input[type="text"], input[type="search"], input[type="number"], textarea');
+    const focusedField = document.activeElement.matches('input[type="text"], input[type="search"], input[type="number"], textarea')
+      ? document.activeElement
+      : null;
+    contextField = clickedField || focusedField || exp;
+    const value = contextField.value || '';
+    contextSelection = typeof contextField.selectionStart === 'number'
+      ? {
+          start: contextField.selectionStart,
+          end: contextField.selectionEnd,
+          direction: contextField.selectionDirection
+        }
+      : { start: 0, end: value.length, direction: 'none' };
+    updateContextMenuState();
+    contextMenu.hidden = false;
+    contextMenu.style.left = `${Math.max(8, event.clientX)}px`;
+    contextMenu.style.top = `${Math.max(8, event.clientY)}px`;
+    const bounds = contextMenu.getBoundingClientRect();
+    contextMenu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - bounds.width - 8))}px`;
+    contextMenu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - bounds.height - 8))}px`;
+    contextMenu.querySelector('button:not(:disabled)')?.focus();
+  });
+
+  contextUndo.addEventListener('click', () => {
+    undoExpression();
+    updateContextMenuState();
+    closeContextMenu(true);
+  });
+  contextRedo.addEventListener('click', () => {
+    redoExpression();
+    updateContextMenuState();
+    closeContextMenu(true);
+  });
+  $('contextSelectAll').addEventListener('click', () => {
+    contextField.focus();
+    if (contextField.type !== 'number' && typeof contextField.select === 'function') {
+      contextField.select();
+    }
+    const value = contextField.value || '';
+    contextSelection = {
+      start: 0,
+      end: value.length,
+      direction: 'forward'
+    };
+    updateContextMenuState();
+    closeContextMenu();
+  });
+  contextCut.addEventListener('click', async () => {
+    if (await copyContextSelection(true)) closeContextMenu(true);
+  });
+  contextCopy.addEventListener('click', async () => {
+    if (await copyContextSelection()) closeContextMenu(true);
+  });
+  contextPaste.addEventListener('click', async () => {
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+        throw new Error('Clipboard API is unavailable');
+      }
+      const text = await navigator.clipboard.readText();
+      replaceContextSelection(text);
+      closeContextMenu(true);
+    } catch (_) {
+      restoreContextSelection();
+      if (document.execCommand('paste')) {
+        if (contextField === exp) updateExpressionAfterContextEdit();
+        closeContextMenu(true);
+      } else {
+        closeContextMenu(true);
+        showModeMessage('Paste was blocked by the browser. Check clipboard permissions.', true);
+      }
+    }
+  });
+  contextDelete.addEventListener('click', () => {
+    if (contextSelection.start !== contextSelection.end) replaceContextSelection('');
+    closeContextMenu(true);
+  });
+  $('contextClear').addEventListener('click', () => {
+    document.querySelector('#basicKeys [data-a="clear"]')?.click();
+    closeContextMenu(true);
+  });
+  $('contextScreenshot').addEventListener('click', () => {
+    closeContextMenu(true);
+    try {
+      downloadCalculatorScreenshot();
+    } catch (error) {
+      showModeMessage(error.message, true);
+    }
+  });
+
+  document.addEventListener('pointerdown', event => {
+    if (!contextMenu.hidden && !contextMenu.contains(event.target) && event.target !== exp) {
+      closeContextMenu();
+    }
+  });
+  contextMenu.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeContextMenu(true);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const items = Array.from(contextMenu.querySelectorAll('button:not(:disabled)'));
+    const currentIndex = items.indexOf(document.activeElement);
+    const nextIndex = event.key === 'Home' ? 0
+      : event.key === 'End' ? items.length - 1
+        : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[nextIndex]?.focus();
+  });
+  window.addEventListener('resize', () => closeContextMenu());
+
   const FAVORITES_KEY = 'calculator-favorites-v1';
   let favorites = [];
 
