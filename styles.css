@@ -15,7 +15,7 @@
  * CREATION DATE:   11/01/2026
  */
 
-:root {
+ :root {
   --bg: #eef1ed;
   --panel: #fbfcfa;
   --key: #e4eae6;
@@ -1345,3 +1345,13 @@ body.graph-open { align-items: flex-start; }
     padding: 8px 14px;
     cursor: pointer;
 }
+
+/* Requirements 30 and 32: graph analysis and image export */
+.graph-feature-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+.graph-feature-actions button {
+  min-height: 36px; padding: 5px 10px; font-size: 12px;
+  background: var(--soft); color: var(--accent);
+}
+.graph-intercepts { color: var(--ink); font-size: 12px; overflow-wrap: anywhere; }
+.graph-intercepts p { margin: 5px 1px; }
+.graph-intercepts .graph-intercept-note { color: var(--mute); font-size: 11px; }
