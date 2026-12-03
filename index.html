@@ -386,6 +386,14 @@
         <p class="graph-help">Drag or use arrow keys to pan; use the wheel or +/− to zoom. Views and settings save in this browser.</p>
         <p id="graphStatus" class="graph-status" role="status" aria-live="polite"></p>
 
+        <!-- Requirements 30 and 32: inspect intercepts and export the current view. -->
+        <div class="graph-feature-actions">
+          <button id="graphFindIntercepts" type="button">Find intercepts</button>
+          <button id="graphSavePng" type="button">Save graph as PNG</button>
+        </div>
+        <div id="graphIntercepts" class="graph-intercepts" role="status" aria-live="polite"></div>
+        <p id="graphExportStatus" class="graph-status" role="status" aria-live="polite"></p>
+
         <details id="graphCustomization" class="graph-customization">
           <summary>Graph customization and display</summary>
           <div class="graph-settings-grid">
@@ -438,6 +446,11 @@
             </label>
           </div>
           <p id="graphCompareStatus" class="graph-help" role="status" aria-live="polite">Choose at least two saved graphs using the Compare boxes above.</p>
+          <!-- R32: save all graphs in the active comparison layout. -->
+          <div class="graph-feature-actions">
+            <button id="graphSaveComparisonPng" type="button">Save comparison as PNG</button>
+          </div>
+          <p id="graphComparisonExportStatus" class="graph-status" role="status" aria-live="polite"></p>
           <div id="graphCompareView" class="graph-compare-view"></div>
         </section>
       </section>
