@@ -4,12 +4,11 @@
  * FILE:            graph.js
  *
  * DESCRIPTION:     Implements interactive 2D graphing of single-variable expressions with input validation, panning, zooming, and view reset.
- * 
  * INPUT:           Single-variable expressions in x; plot, pan, zoom, and reset actions.
  * OUTPUT:          A 2D graph rendered on a canvas, view-scale information, and input-validation messages.
- *
+ * 
  * SOURCES:         TBD
- *
+ * 
  * AUTHOR:          Joshua Fakunmoju
  * CREATION DATE:   11/12/2026
  */
@@ -513,6 +512,8 @@
       tickLabels: controls.tickLabels.checked,
       titleText: graphForDrawing.length ? graphLabelFor(activeGraph) : ''
     });
+    // R30: overlay markers only while they still match this plotted view.
+    drawInterceptMarkers();
     updateTitle();
     updateViewLabel(viewBounds);
     setRangeStatus();
@@ -896,6 +897,349 @@
       input.focus();
     });
   }
+
+  /* R30: numerical intercepts of the currently plotted expression. */
+  let interceptResult = null;
+  const interceptOutput = $('graphIntercepts');
+  const exportStatus = $('graphExportStatus');
+  const interceptSamples = 4096;
+  const interceptLimit = 100;
+  const angleIsDegrees = () => !!$('angle') && $('angle').textContent.trim() === 'Deg';
+  const interceptNumber = value => Object.is(value, -0) || value === 0 ? '0' : Number(value.toPrecision(8)).toString();
+  function setInterceptText(lines) {
+    interceptOutput.replaceChildren();
+    lines.forEach(([text, note]) => {
+      const paragraph = document.createElement('p');
+      paragraph.textContent = text;
+      if (note) paragraph.className = 'graph-intercept-note';
+      interceptOutput.append(paragraph);
+    });
+  }
+  function findIntercepts() {
+    if (!curve) {
+      interceptResult = null;
+      setInterceptText([['Plot a supported function before finding intercepts.']]);
+      renderMain();
+      return;
+    }
+    const bounds = currentBounds();
+    const degrees = angleIsDegrees();
+    const f = x => {
+      try { const value = evaluate(curve, x, degrees); return Number.isFinite(value) ? value : NaN; }
+      catch (_) { return NaN; }
+    };
+    const span = bounds.xMax - bounds.xMin;
+    const samples = [];
+    for (let i = 0; i <= interceptSamples; i++) {
+      const x = bounds.xMin + span * i / interceptSamples;
+      samples.push({ x, y: f(x) });
+    }
+    const roots = [];
+    let truncated = false;
+    // A candidate must approach zero relative to its neighboring samples;
+    // this rejects sign changes caused by poles rather than roots.
+    function addRoot(x, y, leftY, rightY) {
+      const tolerance = Math.max(1e-12, 1e-8 * Math.max(Math.abs(leftY) || 0, Math.abs(rightY) || 0));
+      if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(y) > tolerance) return;
+      const separation = Math.max(span / interceptSamples * 1e-4, Math.abs(x) * Number.EPSILON * 16);
+      if (roots.some(root => Math.abs(root - x) <= separation)) return;
+      if (roots.length >= interceptLimit) { truncated = true; return; }
+      roots.push(x);
+    }
+    const allZero = samples.every(point => point.y === 0);
+    if (!allZero) {
+      for (let i = 0; i < samples.length; i++) {
+        const point = samples[i];
+        if (point.y === 0) addRoot(point.x, point.y, samples[Math.max(0, i - 1)].y, samples[Math.min(interceptSamples, i + 1)].y);
+        if (!i) continue;
+        const before = samples[i - 1];
+        // Refine transitions into or out of a function's real domain, such
+        // as the zero at the edge of sqrt(x - a).
+        if (Number.isFinite(before.y) !== Number.isFinite(point.y)) {
+          let valid = Number.isFinite(before.y) ? before.x : point.x;
+          let invalid = Number.isFinite(before.y) ? point.x : before.x;
+          const neighborY = Number.isFinite(before.y) ? before.y : point.y;
+          for (let j = 0; j < 64; j++) {
+            const middle = valid + (invalid - valid) / 2;
+            if (middle === valid || middle === invalid) break;
+            if (Number.isFinite(f(middle))) valid = middle;
+            else invalid = middle;
+          }
+          addRoot(valid, f(valid), neighborY, neighborY);
+        }
+        if (!Number.isFinite(before.y) || !Number.isFinite(point.y) || before.y === 0 || point.y === 0 || Math.sign(before.y) === Math.sign(point.y)) continue;
+        let a = before.x, b = point.x, fa = before.y;
+        let bestX = a, bestY = fa;
+        if (Math.abs(point.y) < Math.abs(bestY)) { bestX = point.x; bestY = point.y; }
+        for (let j = 0; j < 64; j++) {
+          const middle = a + (b - a) / 2;
+          if (middle === a || middle === b) break;
+          const fm = f(middle);
+          if (!Number.isFinite(fm)) break;
+          if (Math.abs(fm) < Math.abs(bestY)) { bestX = middle; bestY = fm; }
+          if (fm === 0) break;
+          if (Math.sign(fa) !== Math.sign(fm)) b = middle;
+          else { a = middle; fa = fm; }
+        }
+        addRoot(bestX, bestY, before.y, point.y);
+      }
+      // Minimize |f(x)| around sampled local minima to find tangencies,
+      // including even-multiplicity roots that do not change sign.
+      for (let i = 1; i < interceptSamples; i++) {
+        const left = samples[i - 1], middle = samples[i], right = samples[i + 1];
+        if (![left.y, middle.y, right.y].every(Number.isFinite) || middle.y === 0 ||
+            Math.abs(middle.y) >= Math.abs(left.y) || Math.abs(middle.y) >= Math.abs(right.y)) continue;
+        let a = left.x, b = right.x;
+        const ratio = (Math.sqrt(5) - 1) / 2;
+        let c = b - ratio * (b - a), d = a + ratio * (b - a);
+        let fc = Math.abs(f(c)), fd = Math.abs(f(d));
+        for (let j = 0; j < 80 && c !== d; j++) {
+          if (!Number.isFinite(fc) || !Number.isFinite(fd)) break;
+          if (fc < fd) { b = d; d = c; fd = fc; c = b - ratio * (b - a); fc = Math.abs(f(c)); }
+          else { a = c; c = d; fc = fd; d = a + ratio * (b - a); fd = Math.abs(f(d)); }
+        }
+        const x = fc < fd ? c : d;
+        addRoot(x, f(x), left.y, right.y);
+      }
+    }
+    roots.sort((a, b) => a - b);
+    const y = f(0);
+    interceptResult = { expression: currentExpression, bounds: copyBounds(bounds), degrees, roots, y, allZero };
+    const lines = [];
+    if (allZero) lines.push(['X-intercepts: the function appears to be zero throughout the sampled range.']);
+    else if (!roots.length) lines.push(['X-intercepts: none found in the current x range.']);
+    else lines.push([`X-intercepts: ${roots.map((x, i) => `X${i + 1} (${interceptNumber(x)}, 0)`).join('; ')}${truncated ? '; additional roots omitted' : ''}.`]);
+    lines.push([Number.isFinite(y) ? `Y-intercept: Y (0, ${interceptNumber(y)}).` : 'Y-intercept: undefined at x = 0.']);
+    lines.push([`Approximate numerical search over x = ${interceptNumber(bounds.xMin)} to ${interceptNumber(bounds.xMax)} using ${interceptSamples} intervals. Roots may be missed; candidates require |y| ≤ max(1e-12, 1e-8 × neighboring |y|).`, true]);
+    setInterceptText(lines);
+    renderMain();
+  }
+  function drawInterceptMarkers() {
+    if (!interceptResult) return;
+    const bounds = currentBounds();
+    if (!curve || interceptResult.expression !== currentExpression || interceptResult.degrees !== angleIsDegrees() ||
+        Object.keys(bounds).some(key => bounds[key] !== interceptResult.bounds[key])) {
+      interceptResult = null;
+      setInterceptText([['Graph or view changed. Select Find intercepts again.']]);
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const points = interceptResult.roots.map((x, i) => ({ x, y: 0, label: `X${i + 1}` }));
+    if (Number.isFinite(interceptResult.y)) points.push({ x: 0, y: interceptResult.y, label: 'Y' });
+    ctx.save();
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    ctx.textBaseline = 'top';
+    points.forEach(point => {
+      if (point.x < bounds.xMin || point.x > bounds.xMax || point.y < bounds.yMin || point.y > bounds.yMax) return;
+      const x = (point.x - bounds.xMin) / (bounds.xMax - bounds.xMin) * rect.width;
+      const y = (bounds.yMax - point.y) / (bounds.yMax - bounds.yMin) * rect.height;
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = colorValue('rose');
+      ctx.fill();
+      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--panel').trim() || '#fff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = colorValue('rose');
+      const labelX = Math.max(2, Math.min(rect.width - 26, x + 6));
+      const labelY = Math.max(2, Math.min(rect.height - 14, point.label === 'Y' ? y - 19 : y + 6));
+      ctx.fillText(point.label, labelX, labelY);
+    });
+    ctx.restore();
+  }
+
+  /* R32: export exactly the current main canvas, with an opaque theme background. */
+  async function saveGraphPng() {
+    if (!curve) { exportStatus.textContent = 'Plot a supported function before saving.'; return; }
+    exportStatus.textContent = '';
+    let fileHandle = null;
+    try {
+      if (typeof window.showSaveFilePicker === 'function') {
+        fileHandle = await window.showSaveFilePicker({
+          suggestedName: 'calculator-graph.png',
+          types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }]
+        });
+      }
+      renderMain();
+      const image = document.createElement('canvas');
+      image.width = canvas.width;
+      image.height = canvas.height;
+      const imageContext = image.getContext('2d');
+      if (!imageContext || !image.width || !image.height) throw new Error('The graph canvas is not available.');
+      imageContext.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--panel').trim() || '#fff';
+      imageContext.fillRect(0, 0, image.width, image.height);
+      imageContext.drawImage(canvas, 0, 0);
+      const blob = await new Promise(resolve => image.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('The browser could not create a PNG image.');
+      if (fileHandle) {
+        const writable = await fileHandle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        exportStatus.textContent = 'PNG saved.';
+      } else {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'calculator-graph.png';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        exportStatus.textContent = 'PNG download requested; check your browser downloads.';
+      }
+    } catch (error) {
+      exportStatus.textContent = error && error.name === 'AbortError' ? 'Save cancelled; no PNG saved.' : 'Could not save the PNG. Please try again.';
+    }
+  }
+  /* R32: compose all comparison canvases into one image in the active layout. */
+  const comparisonExportStatus = $('graphComparisonExportStatus');
+  function comparisonCaption(graph) {
+    const equation = `y = ${parse(graph.expression).expression}`;
+    return graph.label && graph.label.trim() ? `${graph.label.trim()} (${equation})` : equation;
+  }
+  function wrapComparisonText(context, text, width) {
+    const lines = [];
+    let line = '';
+    for (const character of text) {
+      if (line && context.measureText(line + character).width > width) {
+        lines.push(line);
+        line = '';
+      }
+      line += character;
+    }
+    if (line) lines.push(line);
+    return lines.length ? lines : [''];
+  }
+  function comparisonImage() {
+    const graphs = selectedGraphs();
+    if (graphs.length < 2) throw new Error('Select at least two graphs to compare.');
+    drawComparisonCanvases();
+    const rect = compareView.getBoundingClientRect();
+    if (!rect.width) throw new Error('Open the comparison view before saving.');
+    const scale = Math.min(window.devicePixelRatio || 1, 2);
+    const image = document.createElement('canvas');
+    const context = image.getContext('2d');
+    if (!context) throw new Error('The image canvas is unavailable.');
+    const styles = getComputedStyle(document.documentElement);
+    const panelColor = styles.getPropertyValue('--panel').trim() || '#fff';
+    const ink = styles.getPropertyValue('--ink').trim() || '#17231f';
+    const border = styles.getPropertyValue('--line').trim() || '#cdd6d0';
+    const lineHeight = 16, padding = 9, gap = 10;
+    context.font = '600 12px system-ui, sans-serif';
+    let height;
+    let cards = [];
+    let legend = [];
+    let overlay;
+    if (store.compareMode === 'separate') {
+      const grid = compareView.querySelector('.graph-compare-grid');
+      const elements = grid ? Array.from(grid.querySelectorAll('.graph-compare-card')) : [];
+      if (elements.length !== graphs.length) throw new Error('Comparison panes are not available.');
+      const columns = getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length;
+      const rowHeights = [];
+      cards = elements.map((element, index) => {
+        const box = element.getBoundingClientRect();
+        const plot = element.querySelector('canvas');
+        const plotBox = plot && plot.getBoundingClientRect();
+        if (!plot || !plotBox.width || !plotBox.height) throw new Error('A comparison pane is not available.');
+        const lines = wrapComparisonText(context, comparisonCaption(graphs[index]), Math.max(1, box.width - 2 * padding));
+        const cardHeight = padding * 2 + lines.length * lineHeight + 5 + plotBox.height;
+        const row = Math.floor(index / columns);
+        rowHeights[row] = Math.max(rowHeights[row] || 0, cardHeight);
+        return { x: box.left - rect.left, width: box.width, plot, plotBox, lines, row };
+      });
+      const rowY = [];
+      height = 0;
+      rowHeights.forEach(rowHeight => { rowY.push(height); height += rowHeight + gap; });
+      height -= gap;
+      cards.forEach(card => { card.y = rowY[card.row]; card.height = rowHeights[card.row]; });
+    } else {
+      overlay = $('graphOverlayCanvas');
+      const plotBox = overlay && overlay.getBoundingClientRect();
+      if (!overlay || !plotBox.width || !plotBox.height) throw new Error('The overlay is not available.');
+      legend = graphs.map((graph, index) => ({
+        graph, index,
+        lines: wrapComparisonText(context, comparisonCaption(graph), Math.max(1, rect.width - 2 * padding - 30))
+      }));
+      height = padding * 2 + plotBox.height + gap + legend.reduce((sum, entry) => sum + entry.lines.length * lineHeight + 4, 0);
+    }
+    image.width = Math.ceil(rect.width * scale);
+    image.height = Math.ceil(height * scale);
+    context.setTransform(scale, 0, 0, scale, 0, 0);
+    context.fillStyle = panelColor;
+    context.fillRect(0, 0, rect.width, height);
+    context.strokeStyle = border;
+    context.fillStyle = ink;
+    context.font = '600 12px system-ui, sans-serif';
+    context.textBaseline = 'top';
+    if (store.compareMode === 'separate') {
+      cards.forEach(card => {
+        context.strokeStyle = border;
+        context.strokeRect(card.x + 0.5, card.y + 0.5, card.width - 1, card.height - 1);
+        context.fillStyle = ink;
+        card.lines.forEach((line, i) => context.fillText(line, card.x + padding, card.y + padding + i * lineHeight));
+        context.drawImage(card.plot, card.x + padding, card.y + padding + card.lines.length * lineHeight + 5, card.plotBox.width, card.plotBox.height);
+      });
+    } else {
+      const plotBox = overlay.getBoundingClientRect();
+      context.drawImage(overlay, padding, padding, plotBox.width, plotBox.height);
+      let y = padding + plotBox.height + gap;
+      const dashes = [[], [8, 4], [2, 3], [10, 3, 2, 3]];
+      legend.forEach(entry => {
+        context.strokeStyle = colorValue(entry.graph.color);
+        context.lineWidth = 2.5;
+        context.setLineDash(dashes[entry.index % dashes.length]);
+        context.beginPath(); context.moveTo(padding, y + 7); context.lineTo(padding + 22, y + 7); context.stroke();
+        context.setLineDash([]);
+        context.fillStyle = ink;
+        entry.lines.forEach((line, i) => context.fillText(line, padding + 30, y + i * lineHeight));
+        y += entry.lines.length * lineHeight + 4;
+      });
+    }
+    return image;
+  }
+  async function saveComparisonPng() {
+    if (selectedGraphs().length < 2) {
+      comparisonExportStatus.textContent = 'Select at least two graphs to compare before saving.';
+      return;
+    }
+    comparisonExportStatus.textContent = '';
+    try {
+      let handle = null;
+      if (typeof window.showSaveFilePicker === 'function') {
+        handle = await window.showSaveFilePicker({
+          suggestedName: 'calculator-comparison.png',
+          types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }]
+        });
+      }
+      const image = comparisonImage();
+      const blob = await new Promise(resolve => image.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('The browser could not create a PNG image.');
+      if (handle) {
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        comparisonExportStatus.textContent = 'Comparison PNG saved.';
+      } else {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'calculator-comparison.png';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        comparisonExportStatus.textContent = 'Comparison PNG download requested; check your browser downloads.';
+      }
+    } catch (error) {
+      comparisonExportStatus.textContent = error && error.name === 'AbortError'
+        ? 'Save cancelled; no comparison PNG saved.'
+        : 'Could not save the comparison PNG. Please try again.';
+    }
+  }
+  $('graphSaveComparisonPng').addEventListener('click', saveComparisonPng);
+
+  $('graphFindIntercepts').addEventListener('click', findIntercepts);
+  $('graphSavePng').addEventListener('click', saveGraphPng);
 
   form.addEventListener('submit', event => { event.preventDefault(); plot(); });
   $('graphZoomIn').addEventListener('click', () => zoom(1.25));
