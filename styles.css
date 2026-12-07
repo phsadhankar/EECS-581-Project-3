@@ -1378,6 +1378,7 @@ body.graph-open { align-items: flex-start; }
 .graph-intercepts p { margin: 5px 1px; }
 .graph-intercepts .graph-intercept-note { color: var(--mute); font-size: 11px; }
 
+<<<<<<< HEAD
 /* Settings Button */
 .settings-toggle {
   position: fixed;
@@ -1492,10 +1493,40 @@ body.graph-open { align-items: flex-start; }
 
 .theme-options button:hover,
 .theme-options button.active {
+=======
+.favorite-entry {
+  flex-wrap: wrap;
+}
+
+.favorite-note {
+  display: flex;
+  flex: 0 0 100%;
+  gap: 6px;
+  align-items: center;
+}
+
+.favorite-note input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.favorite-note button {
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 12px;
+>>>>>>> 567c4ec (Added req33)
   background: var(--soft);
   color: var(--accent);
 }
 
+<<<<<<< HEAD
 .theme-icon {
   font-size: 24px;
 }
@@ -1505,3 +1536,8 @@ body.graph-open { align-items: flex-start; }
   background: var(--soft);
   color: var(--accent);
 }
+=======
+#favoriteMessage {
+  overflow-wrap: anywhere;
+}
+>>>>>>> 567c4ec (Added req33)

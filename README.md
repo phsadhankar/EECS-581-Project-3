@@ -37,7 +37,7 @@ Development is organized into sprints. Each sprint focuses on implementing selec
 
 - **November 8, 2026:** Sprint 1 Release and Sprint 2 Requirements
 - **November 22, 2026:** Sprint 2 Release and Sprint 3 Requirements
-- **November 29, 2026:** Sprint 3 Release and Final Sprint Requirements
+- **December 6, 2026:** Sprint 3 Release and Final Sprint Requirements
 
 For each release, the team submits the GitHub repository link, an updated requirements stack, and the next sprint's requirements artifacts. The latest implementation is maintained in the repository's main development files.
 

@@ -2254,6 +2254,7 @@ categorySelect.addEventListener('change', () => {
   });
   window.addEventListener('resize', () => closeContextMenu());
 
+  const FAVORITE_NOTE_LIMIT = 200;
   const FAVORITES_KEY = 'calculator-favorites-v1';
   let favorites = [];
 
@@ -2261,8 +2262,9 @@ categorySelect.addEventListener('change', () => {
   {
     const saved = JSON.parse( localStorage.getItem( FAVORITES_KEY ) || '[]' );
     if ( Array.isArray( saved ) )
-      favorites = saved.filter( item => item && typeof item.name === 'string' 
-      && typeof item.expression === 'string' ).slice( 0, 100 );
+      favorites = saved.filter( item => item && typeof item.name === 'string'
+      && typeof item.expression === 'string' ).slice( 0, 100 ).map( item => ( { ...item, 
+      note: typeof item.note === 'string' ? item.note.slice( 0, FAVORITE_NOTE_LIMIT) : '' } ) );
   }
   catch (_) { favorites = []; }
 
@@ -2305,7 +2307,7 @@ categorySelect.addEventListener('change', () => {
             fresh = false;
             preview();
             exp.focus();
-            $( 'favoriteMessage' ).textContent = 'Restored ' + item.name;
+            $( 'favoriteMessage' ).textContent = 'Restored ' + item.name + ( item.note ? ' — Note: ' + item.note : '' );
           } );
 
       const remove = document.createElement( 'button' );
@@ -2322,7 +2324,48 @@ categorySelect.addEventListener('change', () => {
           $( 'favoriteMessage' ).textContent = 'Favorite deleted.';
         } );
 
-      li.append(recall, remove);
+      const noteEditor = document.createElement( 'div' );
+      noteEditor.className = 'favorite-note';
+        
+      const noteInput = document.createElement('input');
+      noteInput.type = 'text';
+      noteInput.maxLength = FAVORITE_NOTE_LIMIT;
+      noteInput.placeholder = 'Add a short note (optional)';
+      noteInput.setAttribute( 'aria-label', 'Note for ' + item.name );
+      noteInput.value = item.note || '';
+        
+      const saveNote = document.createElement( 'button' );
+      saveNote.type = 'button';
+      saveNote.textContent = 'Save note';
+      saveNote.setAttribute( 'aria-label', 'Save note for ' + item.name );
+        
+      saveNote.addEventListener( 'click', () =>
+        { 
+          const previousNote = item.note; 
+          item.note = noteInput.value.trim().slice( 0, FAVORITE_NOTE_LIMIT );
+
+            if ( !persistFavorites() )
+            {
+              item.note = previousNote;
+              return;
+            }
+          
+            noteInput.value = item.note;
+          
+            $( 'favoriteMessage' ).textContent = item.note ? 'Note saved for ' + item.name: 'Note cleared for ' + item.name;
+        } );
+        
+      noteInput.addEventListener( 'keydown', event =>
+      {
+        if ( event.key === 'Enter' )
+        {
+          event.preventDefault();
+          saveNote.click();
+        }
+      } );
+        
+      noteEditor.append( noteInput, saveNote );
+      li.append( recall, remove, noteEditor );
       list.append(li);
     } );
   }
@@ -2357,7 +2400,7 @@ categorySelect.addEventListener('change', () => {
         return;
       }
 
-      favorites.push({ name, expression });
+      favorites.push( { name, expression, note: '' } );
       persistFavorites();
       renderFavorites();
 
