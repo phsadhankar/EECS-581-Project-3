@@ -37,6 +37,33 @@
   </head>
   <body>
     <div id="bg" aria-hidden="true"></div>
+
+    <button id="settingsToggle" class="settings-toggle" type="button" aria-label="Open settings" title="Settings">
+    &#9881;
+    </button>
+
+    <div id="settingsMenu" class="settings-menu">
+      <div class="settings-header">
+        <h2>Settings</h2>
+      </div>
+
+      <div class="settings-content">
+        <span class="settings-label">Theme</span>
+
+        <div class="theme-options">
+          <button id="lightMode" type="button">
+            <span class="theme-icon"></span>
+            Light
+          </button>
+
+          <button id="darkMode" type="button">
+            <span class="theme-icon"></span>
+            Dark
+          </button>
+        </div>
+      </div>
+    </div>
+
     <main>
       <label class="mode-switcher" for="modeSelect">
         <span class="mode-label">Mode</span>

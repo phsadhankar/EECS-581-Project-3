@@ -4061,3 +4061,87 @@ constantSearch.addEventListener("input", displayConstants);
 
 // Display all constants when the calculator loads.
 displayConstants();
+
+const settingsToggle = document.getElementById("settingsToggle");
+const settingsMenu = document.getElementById("settingsMenu");
+
+function setSettingsOpen(isOpen) {
+  settingsMenu.classList.toggle("open", isOpen);
+  settingsToggle.classList.toggle("active", isOpen);
+  settingsToggle.setAttribute("aria-expanded", String(isOpen));
+}
+
+settingsToggle.addEventListener("click", () => {
+  setSettingsOpen(!settingsMenu.classList.contains("open"));
+});
+
+document.addEventListener("click", (event) => {
+  if (
+    !settingsMenu.contains(event.target) &&
+    !settingsToggle.contains(event.target)
+  ) {
+    setSettingsOpen(false);
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (
+    event.key === "Escape" &&
+    settingsMenu.classList.contains("open")
+  ) {
+    setSettingsOpen(false);
+    settingsToggle.focus();
+  }
+});
+
+// Theme Settings
+const lightMode = document.getElementById("lightMode");
+const darkMode = document.getElementById("darkMode");
+
+// Change the current theme
+function setTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+
+  localStorage.setItem("calculatorTheme", theme);
+
+  updateThemeButtons(theme);
+}
+
+// Highlight the selected theme
+function updateThemeButtons(theme) {
+  lightMode.classList.toggle("active", theme === "light");
+  darkMode.classList.toggle("active", theme === "dark");
+
+  lightMode.setAttribute("aria-pressed", String(theme === "light"));
+  darkMode.setAttribute("aria-pressed", String(theme === "dark"));
+}
+
+// Theme button events
+lightMode.addEventListener("click", () => {
+  setTheme("light");
+});
+
+darkMode.addEventListener("click", () => {
+  setTheme("dark");
+});
+
+// Load saved theme
+const savedTheme = localStorage.getItem("calculatorTheme");
+
+if (savedTheme === "light" || savedTheme === "dark") {
+  setTheme(savedTheme);
+} else {
+  const prefersDark = window.matchMedia(
+    "(prefers-color-scheme: dark)"
+  ).matches;
+
+  updateThemeButtons(prefersDark ? "dark" : "light");
+}
+
+// Follow browser changes until a manual theme is selected
+window.matchMedia("(prefers-color-scheme: dark)")
+  .addEventListener("change", (event) => {
+    if (!document.documentElement.hasAttribute("data-theme")) {
+      updateThemeButtons(event.matches ? "dark" : "light");
+    }
+  });

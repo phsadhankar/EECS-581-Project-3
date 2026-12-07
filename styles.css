@@ -33,8 +33,30 @@
   --graph-rose: #be123c;
   --mono: ui-monospace, Menlo, Consolas, monospace;
 }
+/* Manual Dark Mode */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #101815;
+  --panel: #17221e;
+  --key: #223029;
+  --ink: #e6efe9;
+  --mute: #98a8a0;
+  --line: #2c3d36;
+  --accent: #4fd1ae;
+  --on-accent: #101815;
+  --soft: #123a30;
+  --err: #ff8a80;
+  --graph-teal: #40d6ae;
+  --graph-blue: #8ab4ff;
+  --graph-orange: #ffb454;
+  --graph-purple: #c4a7ff;
+  --graph-rose: #ff8b9e;
+}
+
+/* Default Browser Dark Mode */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
+    color-scheme: dark;
     --bg: #101815;
     --panel: #17221e;
     --key: #223029;
@@ -1355,3 +1377,131 @@ body.graph-open { align-items: flex-start; }
 .graph-intercepts { color: var(--ink); font-size: 12px; overflow-wrap: anywhere; }
 .graph-intercepts p { margin: 5px 1px; }
 .graph-intercepts .graph-intercept-note { color: var(--mute); font-size: 11px; }
+
+/* Settings Button */
+.settings-toggle {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 1000;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 0;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.settings-toggle:hover {
+  background: rgba(128, 128, 128, 0.15);
+}
+
+.settings-toggle:active {
+  transform: scale(0.95);
+}
+
+/* Settings Menu */
+.settings-menu {
+  position: fixed;
+  top: 68px;
+  right: 16px;
+  width: 220px;
+
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-8px);
+
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease,
+    visibility 0.2s ease;
+
+  z-index: 1001;
+}
+
+.settings-menu.open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+/* Settings Header */
+.settings-header {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+}
+
+.settings-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* Settings Content */
+.settings-content {
+  margin-top: 12px;
+}
+
+.settings-label {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Theme Buttons */
+.theme-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.theme-options button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+
+  min-height: 60px;
+  padding: 8px;
+
+  background: var(--key);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+
+  font: 600 13px system-ui, sans-serif;
+}
+
+.theme-options button:hover,
+.theme-options button.active {
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.theme-icon {
+  font-size: 24px;
+}
+
+/* Active Settings Button */
+.settings-toggle.active {
+  background: var(--soft);
+  color: var(--accent);
+}
